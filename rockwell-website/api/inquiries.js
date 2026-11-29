@@ -1,3 +1,4 @@
+const bcrypt = require('bcryptjs');
 const db = require('../lib/db');
 const { INQUIRY_NOTIFICATION_EMAIL, sendClientConfirmation, sendAdminNotification } = require('../lib/email');
 const {
@@ -647,7 +648,7 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // ── 4. DELETE /api/inquiries (Delete Single Inquiry - Admin Only + CSRF) ──
+  // ── 4. DELETE /api/inquiries (Delete Single Inquiry - Admin Only + Password Confirmation + CSRF) ──
   if (req.method === 'DELETE') {
     const auth = await verifyAdminSession(req, { requireCsrf: true });
     if (!auth.ok) {
@@ -656,35 +657,74 @@ module.exports = async function handler(req, res) {
 
     const body = parseBody(req) || {};
     const id = Number(req.query?.id || body?.id);
+    const password = String(body?.password || req.query?.password || '').trim();
 
     if (!id || !Number.isInteger(id)) {
       return res.status(400).json({ error: 'A single numeric Inquiry ID is required for deletion.' });
     }
 
+    if (!password) {
+      return res.status(400).json({ error: 'Your admin account password is required to permanently delete an inquiry.' });
+    }
+
     try {
-      const result = await db.query('DELETE FROM inquiries WHERE id = $1 RETURNING id, type', [id]);
+      // Verify admin account password before destructive permanent deletion
+      const userRes = await db.query(
+        'SELECT password_hash FROM admin_users WHERE LOWER(email) = LOWER($1) LIMIT 1',
+        [auth.email]
+      );
+
+      if (userRes.rows.length === 0) {
+        return res.status(401).json({ error: 'Admin account not found.' });
+      }
+
+      const passwordMatch = await bcrypt.compare(password, userRes.rows[0].password_hash);
+      if (!passwordMatch) {
+        await logSecurityEvent({
+          eventType: 'admin_inquiry_delete_failed_password',
+          severity: 'warn',
+          actorEmail: auth.email,
+          ipAddress: getClientIp(req),
+          targetType: 'inquiry',
+          targetId: id
+        });
+        return res.status(401).json({ error: 'Incorrect account password. Deletion cancelled for security.' });
+      }
+
+      // Remove rate limit entries referencing this inquiry
+      await db.query('DELETE FROM inquiry_rate_limits WHERE inquiry_id = $1', [id]).catch(() => {});
+
+      const result = await db.query(
+        'DELETE FROM inquiries WHERE id = $1 RETURNING id, type, name, email',
+        [id]
+      );
+
       if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Inquiry not found' });
+        return res.status(404).json({ error: 'Inquiry not found or already deleted.' });
       }
 
       await logSecurityEvent({
-        eventType: 'admin_inquiry_deleted',
+        eventType: 'admin_inquiry_deleted_permanently',
         severity: 'warn',
         actorEmail: auth.email,
         ipAddress: getClientIp(req),
         targetType: 'inquiry',
         targetId: id,
-        metadata: { inquiryType: result.rows[0].type }
+        metadata: {
+          inquiryType: result.rows[0].type,
+          clientName: result.rows[0].name,
+          clientEmail: result.rows[0].email
+        }
       });
 
       return res.status(200).json({
         success: true,
-        message: `Inquiry #${id} deleted successfully`,
+        message: `Inquiry #${id} (${result.rows[0].name}) was permanently deleted from the database.`,
         deletedId: id
       });
     } catch (err) {
       console.error('Error deleting inquiry:', err.message);
-      return res.status(500).json({ error: 'Failed to delete inquiry from database' });
+      return res.status(500).json({ error: 'Failed to delete inquiry from database.' });
     }
   }
 

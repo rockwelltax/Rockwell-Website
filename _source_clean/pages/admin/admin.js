@@ -65,6 +65,25 @@
   const modalEmailBtn = document.getElementById('modal-email-btn');
   const modalDeleteBtn = document.getElementById('modal-delete-btn');
 
+  // Pagination DOM & State
+  const PAGE_SIZE = 10;
+  let currentPage = 1;
+  let pendingDeleteInquiry = null;
+  const tablePagination = document.getElementById('table-pagination');
+  const paginationInfo = document.getElementById('pagination-info');
+  const paginationPages = document.getElementById('pagination-pages');
+  const btnPagePrev = document.getElementById('btn-page-prev');
+  const btnPageNext = document.getElementById('btn-page-next');
+
+  // Delete Confirmation Modal DOM
+  const deleteConfirmModal = document.getElementById('delete-confirm-modal');
+  const deleteTargetInfo = document.getElementById('delete-target-info');
+  const deleteModalError = document.getElementById('delete-modal-error');
+  const deleteAdminPassword = document.getElementById('delete-admin-password');
+  const btnCloseDeleteModal = document.getElementById('btn-close-delete-modal');
+  const btnCancelDeleteModal = document.getElementById('btn-cancel-delete-modal');
+  const btnConfirmDeleteModal = document.getElementById('btn-confirm-delete-modal');
+
   // Forgot password DOM
   const btnShowForgot = document.getElementById('btn-show-forgot');
   const btnBackLogin = document.getElementById('btn-back-login');
@@ -392,6 +411,7 @@
     // Search filter
     searchInput.addEventListener('input', function (e) {
       currentSearch = e.target.value.toLowerCase().trim();
+      currentPage = 1;
       renderInquiries();
     });
 
@@ -404,6 +424,7 @@
         tab.classList.add('active');
         currentFilter = tab.getAttribute('data-type');
         if (typeFilterSelect) typeFilterSelect.value = currentFilter;
+        currentPage = 1;
         renderInquiries();
       });
     });
@@ -415,7 +436,31 @@
         typeTabs.forEach(t => {
           t.classList.toggle('active', t.getAttribute('data-type') === currentFilter);
         });
+        currentPage = 1;
         renderInquiries();
+      });
+    }
+
+    // Pagination Navigation Listeners
+    if (btnPagePrev) {
+      btnPagePrev.addEventListener('click', function () {
+        if (currentPage > 1) {
+          currentPage--;
+          renderInquiries();
+          scrollToTableTop();
+        }
+      });
+    }
+
+    if (btnPageNext) {
+      btnPageNext.addEventListener('click', function () {
+        const filtered = getFilteredInquiries();
+        const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+        if (currentPage < totalPages) {
+          currentPage++;
+          renderInquiries();
+          scrollToTableTop();
+        }
       });
     }
 
@@ -469,45 +514,34 @@
       }
     });
 
-    // Modal delete inquiry
+    // Modal delete inquiry (opens high-security delete confirmation modal)
     if (modalDeleteBtn) {
-      modalDeleteBtn.addEventListener('click', async function () {
+      modalDeleteBtn.addEventListener('click', function () {
         if (!activeModalInquiry) return;
-        const confirmDelete = window.confirm(`Are you sure you want to permanently delete the inquiry from "${activeModalInquiry.name}" (#${activeModalInquiry.id})? This cannot be undone.`);
-        if (!confirmDelete) return;
+        openDeleteModal(activeModalInquiry.id);
+      });
+    }
 
-        const originalBtnHtml = modalDeleteBtn.innerHTML;
-        modalDeleteBtn.disabled = true;
-        modalDeleteBtn.textContent = 'Deleting...';
-
-        try {
-          const res = await fetch(`${API_INQUIRIES}?id=${encodeURIComponent(activeModalInquiry.id)}`, {
-            method: 'DELETE',
-            credentials: 'same-origin',
-            headers: {
-              'X-CSRF-Token': csrfToken || ''
-            }
-          });
-          const data = await res.json();
-
-          if (res.ok && data.success) {
-            allInquiries = allInquiries.filter(i => i.id !== activeModalInquiry.id);
-            renderInquiries();
-            updateMetrics();
-            detailModal.style.display = 'none';
-            if (typeof showToast === 'function') {
-              showToast('Inquiry permanently deleted', 'success');
-            } else {
-              alert('Inquiry deleted successfully');
-            }
-          } else {
-            alert(data.error || 'Failed to delete inquiry');
-          }
-        } catch (e) {
-          alert('Network error deleting inquiry');
-        } finally {
-          modalDeleteBtn.disabled = false;
-          modalDeleteBtn.innerHTML = originalBtnHtml;
+    // Delete confirmation modal listeners
+    if (btnCloseDeleteModal) {
+      btnCloseDeleteModal.addEventListener('click', closeDeleteModal);
+    }
+    if (btnCancelDeleteModal) {
+      btnCancelDeleteModal.addEventListener('click', closeDeleteModal);
+    }
+    if (deleteConfirmModal) {
+      deleteConfirmModal.addEventListener('click', function (e) {
+        if (e.target === deleteConfirmModal) closeDeleteModal();
+      });
+    }
+    if (btnConfirmDeleteModal) {
+      btnConfirmDeleteModal.addEventListener('click', executePermanentDelete);
+    }
+    if (deleteAdminPassword) {
+      deleteAdminPassword.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          executePermanentDelete();
         }
       });
     }
@@ -562,8 +596,8 @@
     }
   }
 
-  /* ── 5. Render Inquiries Table ── */
-  function renderInquiries() {
+  /* ── 5. Render Inquiries Table & Pagination ── */
+  function getFilteredInquiries() {
     let filtered = allInquiries;
 
     // Filter by Type
@@ -579,45 +613,113 @@
       });
     }
 
+    return filtered;
+  }
+
+  function scrollToTableTop() {
+    const target = document.querySelector('.admin-controls') || tableWrap;
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function renderInquiries() {
+    const filtered = getFilteredInquiries();
+
     if (filtered.length === 0) {
       tbody.innerHTML = '';
       tableEmpty.style.display = 'block';
       tableWrap.style.display = 'none';
+      if (tablePagination) tablePagination.style.display = 'none';
       return;
     }
 
     tableEmpty.style.display = 'none';
     tableWrap.style.display = 'block';
 
-    tbody.innerHTML = filtered.map(item => {
+    const totalCount = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+
+    const startIdx = (currentPage - 1) * PAGE_SIZE;
+    const endIdx = Math.min(startIdx + PAGE_SIZE, totalCount);
+    const pageItems = filtered.slice(startIdx, endIdx);
+
+    // Update pagination controls
+    if (tablePagination) {
+      tablePagination.style.display = 'flex';
+      if (paginationInfo) {
+        paginationInfo.textContent = `Showing ${startIdx + 1}–${endIdx} of ${totalCount} inquiries`;
+      }
+      if (btnPagePrev) {
+        btnPagePrev.disabled = (currentPage === 1);
+      }
+      if (btnPageNext) {
+        btnPageNext.disabled = (currentPage === totalPages);
+      }
+      if (paginationPages) {
+        paginationPages.innerHTML = '';
+        for (let p = 1; p <= totalPages; p++) {
+          const pageBtn = document.createElement('button');
+          pageBtn.type = 'button';
+          pageBtn.className = `pagination-page-btn ${p === currentPage ? 'active' : ''}`;
+          pageBtn.setAttribute('data-page', String(p));
+          pageBtn.textContent = String(p);
+          pageBtn.setAttribute('aria-label', `Page ${p}`);
+          pageBtn.addEventListener('click', function () {
+            if (currentPage !== p) {
+              currentPage = p;
+              renderInquiries();
+              scrollToTableTop();
+            }
+          });
+          paginationPages.appendChild(pageBtn);
+        }
+      }
+    }
+
+    tbody.innerHTML = pageItems.map(item => {
       const dateStr = formatDate(item.created_at);
       const typeBadge = getTypeBadge(item.type);
       const statusBadge = getStatusBadge(item.status);
 
       return `
-        <tr>
-          <td>
-            <div style="font-weight:600;color:#29211D;">${dateStr.date}</div>
-            <div class="client-meta">${dateStr.time}</div>
+        <tr class="inquiry-row" data-id="${item.id}">
+          <td class="col-date">
+            <div class="inquiry-card-header">
+              <div style="font-weight:600;color:#29211D;">${dateStr.date}</div>
+              <div class="client-meta">${dateStr.time}</div>
+            </div>
           </td>
-          <td>
-            <div class="client-name-bold">${escapeHtml(item.name)}</div>
+          <td class="col-client">
+            <div class="inquiry-card-name">${escapeHtml(item.name)}</div>
           </td>
-          <td>
-            <div><a href="mailto:${escapeHtml(item.email)}" style="color:#3892A9;font-weight:500;">${escapeHtml(item.email)}</a></div>
-            <div class="client-meta">${escapeHtml(item.phone || 'No phone provided')}</div>
+          <td class="col-contact">
+            <div class="inquiry-card-contact">
+              <div><a href="mailto:${escapeHtml(item.email)}">${escapeHtml(item.email)}</a></div>
+              <div class="client-meta">${escapeHtml(item.phone || 'No phone provided')}</div>
+            </div>
           </td>
-          <td>
-            ${typeBadge}
-            ${item.service_requested ? `<div class="client-meta" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.service_requested)}</div>` : ''}
+          <td class="col-type">
+            <div class="inquiry-card-type-row">
+              ${typeBadge}
+              ${item.service_requested ? `<div class="client-meta" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.service_requested)}</div>` : ''}
+            </div>
           </td>
-          <td>
-            ${statusBadge}
+          <td class="col-status">
+            <div>${statusBadge}</div>
           </td>
-          <td class="text-right">
-            <button class="btn btn--outline-dark btn--sm btn-view-detail" data-id="${item.id}">
-              View Details
-            </button>
+          <td class="col-actions text-right">
+            <div class="row-actions-group">
+              <button type="button" class="btn btn--outline-dark btn--sm btn-view-detail" data-id="${item.id}" title="View details">
+                View Details
+              </button>
+              <button type="button" class="btn-delete-row btn-delete-inquiry" data-id="${item.id}" title="Permanently delete inquiry">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+                <span>Delete</span>
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -630,6 +732,133 @@
         openDetailModal(id);
       });
     });
+
+    tbody.querySelectorAll('.btn-delete-inquiry').forEach(btn => {
+      btn.addEventListener('click', function () {
+        const id = Number(btn.getAttribute('data-id'));
+        openDeleteModal(id);
+      });
+    });
+  }
+
+  /* ── 5.1 Permanent Delete Modal Logic ── */
+  function openDeleteModal(id) {
+    const item = allInquiries.find(i => i.id === id) || (activeModalInquiry && activeModalInquiry.id === id ? activeModalInquiry : null);
+    if (!item) return;
+
+    pendingDeleteInquiry = item;
+    if (deleteTargetInfo) {
+      deleteTargetInfo.innerHTML = `Client: <strong>${escapeHtml(item.name)}</strong> (#${item.id}) &bull; ${escapeHtml(item.email)}`;
+    }
+    if (deleteAdminPassword) {
+      deleteAdminPassword.value = '';
+    }
+    if (deleteModalError) {
+      deleteModalError.style.display = 'none';
+      deleteModalError.textContent = '';
+    }
+    if (deleteConfirmModal) {
+      deleteConfirmModal.style.display = 'flex';
+      setTimeout(() => {
+        if (deleteAdminPassword) deleteAdminPassword.focus();
+      }, 50);
+    }
+  }
+
+  function closeDeleteModal() {
+    pendingDeleteInquiry = null;
+    if (deleteAdminPassword) deleteAdminPassword.value = '';
+    if (deleteModalError) {
+      deleteModalError.style.display = 'none';
+      deleteModalError.textContent = '';
+    }
+    if (deleteConfirmModal) {
+      deleteConfirmModal.style.display = 'none';
+    }
+  }
+
+  async function executePermanentDelete() {
+    if (!pendingDeleteInquiry) return;
+    const password = (deleteAdminPassword ? deleteAdminPassword.value : '').trim();
+
+    if (!password) {
+      if (deleteModalError) {
+        deleteModalError.textContent = 'Please enter your admin account password to confirm permanent deletion.';
+        deleteModalError.style.display = 'block';
+      }
+      if (deleteAdminPassword) deleteAdminPassword.focus();
+      return;
+    }
+
+    if (deleteModalError) deleteModalError.style.display = 'none';
+
+    const originalBtnHtml = btnConfirmDeleteModal.innerHTML;
+    btnConfirmDeleteModal.disabled = true;
+    btnConfirmDeleteModal.innerHTML = 'Deleting...';
+
+    const deletedId = pendingDeleteInquiry.id;
+
+    try {
+      const res = await fetch(`${API_INQUIRIES}?id=${encodeURIComponent(deletedId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrfToken || ''
+        },
+        body: JSON.stringify({ password })
+      });
+      const data = await res.json();
+
+      if (res.ok && data.success) {
+        allInquiries = allInquiries.filter(i => i.id !== deletedId);
+
+        // Adjust pagination if needed
+        const remaining = getFilteredInquiries();
+        const maxPage = Math.max(1, Math.ceil(remaining.length / PAGE_SIZE));
+        if (currentPage > maxPage) {
+          currentPage = maxPage;
+        }
+
+        renderInquiries();
+        updateMetrics();
+
+        // If detail modal is open for the deleted item, close it
+        if (activeModalInquiry && activeModalInquiry.id === deletedId) {
+          detailModal.style.display = 'none';
+          activeModalInquiry = null;
+        }
+
+        closeDeleteModal();
+
+        if (typeof showToast === 'function') {
+          showToast(`Inquiry #${deletedId} permanently deleted from database`, 'success');
+        } else {
+          alert('Inquiry permanently deleted from database');
+        }
+      } else {
+        if (deleteModalError) {
+          deleteModalError.textContent = data.error || 'Failed to delete inquiry. Please verify your password.';
+          deleteModalError.style.display = 'block';
+        } else {
+          alert(data.error || 'Failed to delete inquiry.');
+        }
+        if (deleteAdminPassword) {
+          deleteAdminPassword.select();
+          deleteAdminPassword.focus();
+        }
+      }
+    } catch (err) {
+      if (deleteModalError) {
+        deleteModalError.textContent = 'Network or server error while deleting. Please check connection and try again.';
+        deleteModalError.style.display = 'block';
+      } else {
+        alert('Network error while deleting inquiry');
+      }
+    } finally {
+      btnConfirmDeleteModal.disabled = false;
+      btnConfirmDeleteModal.innerHTML = originalBtnHtml;
+    }
   }
 
   /* ── 6. Update Metric Cards ── */

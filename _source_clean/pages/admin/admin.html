@@ -401,6 +401,22 @@
               </tbody>
             </table>
           </div>
+
+          <!-- Pagination Bar -->
+          <div id="table-pagination" class="admin-pagination" style="display:none;">
+            <div class="pagination-info" id="pagination-info">Showing 1–10 of 10 inquiries</div>
+            <div class="pagination-controls" id="pagination-controls">
+              <button type="button" class="btn btn--outline-dark btn--sm pagination-nav-btn" id="btn-page-prev" disabled>
+                &larr; Previous
+              </button>
+              <div class="pagination-pages" id="pagination-pages">
+                <!-- Page buttons injected dynamically -->
+              </div>
+              <button type="button" class="btn btn--outline-dark btn--sm pagination-nav-btn" id="btn-page-next">
+                Next &rarr;
+              </button>
+            </div>
+          </div>
         </div>
 
       </div>
@@ -476,6 +492,59 @@
       <div class="modal-footer">
         <button type="button" id="btn-cancel-pub-modal" class="btn btn--outline-dark btn--sm">Cancel</button>
         <button type="button" id="btn-execute-pub-modal" class="btn btn--primary btn--sm">Confirm &amp; Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════
+       5. PERMANENT DELETE CONFIRMATION MODAL (SECURED WITH PASSWORD)
+       ══════════════════════════════════════════════ -->
+  <div class="modal-backdrop" id="delete-confirm-modal" style="display:none;">
+    <div class="modal-card modal-card--confirm">
+      <div class="modal-header modal-header--danger" style="border-bottom-color:#FCA5A5;background:#FEF2F2;">
+        <div>
+          <span class="modal-eyebrow" style="color:#B91C1C;font-weight:700;">Security Confirmation</span>
+          <h2 class="modal-title" style="color:#991B1B;">Permanently Delete Inquiry</h2>
+        </div>
+        <button class="modal-close" id="btn-close-delete-modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="delete-warning-box" style="display:flex;gap:0.85rem;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:0.9rem 1rem;align-items:flex-start;">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#B91C1C" stroke-width="2" style="flex-shrink:0;margin-top:2px;" aria-hidden="true">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+          <div>
+            <p id="delete-target-info" style="font-weight:600;margin:0 0 4px 0;color:#29211D;font-size:0.92rem;"></p>
+            <p style="margin:0;font-size:0.84rem;color:#7A7068;line-height:1.45;">
+              This inquiry and all associated records will be <strong>permanently erased from the database</strong>. This action cannot be reversed.
+            </p>
+          </div>
+        </div>
+
+        <div id="delete-modal-error" class="admin-alert admin-alert--error" style="display:none;margin-top:1rem;" role="alert"></div>
+
+        <div class="form-group" style="margin-top:1.25rem;">
+          <label for="delete-admin-password" class="form-label" style="font-weight:600;color:#29211D;">
+            Confirm with Admin Account Password <span style="color:#B91C1C;">*</span>
+          </label>
+          <div class="password-input-wrap">
+            <input type="password" id="delete-admin-password" class="form-control" placeholder="Enter your admin password to confirm" autocomplete="current-password" required />
+            <button type="button" class="password-toggle-btn" data-toggle-password="delete-admin-password" aria-label="Show password" aria-pressed="false" title="Show password" tabindex="-1">
+              <svg class="icon-eye" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg class="icon-eye-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:0.75rem;">
+        <button type="button" id="btn-cancel-delete-modal" class="btn btn--outline-dark btn--sm">Cancel</button>
+        <button type="button" id="btn-confirm-delete-modal" class="btn btn--danger btn--sm">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+          Permanently Delete
+        </button>
       </div>
     </div>
   </div>
