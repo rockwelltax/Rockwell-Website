@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const { Resend } = require('resend');
@@ -5,35 +6,77 @@ const { Resend } = require('resend');
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
-// Strictly route ALL admin inquiry notifications to info@rockwelltaxdigital.com.
-// Never read legacy ADMIN_EMAIL here so old multi-recipient env vars cannot leak notifications.
-const INQUIRY_NOTIFICATION_EMAIL = (
-  process.env.INQUIRY_NOTIFICATION_EMAIL || 'info@rockwelltaxdigital.com'
-).trim();
+// Strictly hard-lock ALL admin notifications & client reply routing exclusively to info@rockwelltaxdigital.com.
+// Never allow legacy or misconfigured env vars to divert admin notifications to any other inbox.
+const PRIMARY_ADMIN_EMAIL = 'info@rockwelltaxdigital.com';
+const INQUIRY_NOTIFICATION_EMAIL = PRIMARY_ADMIN_EMAIL;
 
-// Verified domain sender (configured via FROM_EMAIL env var)
-// Primary target: info@rockwelltaxdigital.com; verified fallback: info@rockwelltax.com while rockwelltaxdigital.com DNS is pending in Resend
-const FROM_EMAIL = process.env.FROM_EMAIL || 'Rockwell Tax & Digital <info@rockwelltaxdigital.com>';
-const FALLBACK_FROM_EMAIL =
+// Client-facing sender (used when sending confirmation emails TO external clients, with Reply-To info@rockwelltaxdigital.com)
+const CLIENT_FROM_EMAIL =
+  process.env.FROM_EMAIL || 'Rockwell Tax & Digital <info@rockwelltaxdigital.com>';
+const FALLBACK_CLIENT_FROM_EMAIL =
   process.env.FALLBACK_FROM_EMAIL || 'Rockwell Tax & Digital <info@rockwelltax.com>';
+
+// Dedicated Admin System Notification sender (used when sending alerts/codes TO info@rockwelltaxdigital.com).
+// Using "Rockwell Website Portal <notifications@...>" prevents Microsoft 365 / Exchange Online Protection (Outlook)
+// from quarantining internal alerts as User/Tenant Display-Name Impersonation or Self-Spoofing (info@ -> info@).
+const ADMIN_SYSTEM_FROM_EMAIL =
+  process.env.ADMIN_SYSTEM_FROM_EMAIL || 'Rockwell Website Portal <notifications@rockwelltax.com>';
+const FALLBACK_ADMIN_SYSTEM_FROM_EMAIL =
+  'Rockwell Website Portal <notifications@rockwelltaxdigital.com>';
+
 const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL || 'https://www.rockwelltax.com').replace(/\/+$/, '');
 
-async function sendWithDomainFallback(emailPayload) {
-  const primaryPayload = { ...emailPayload, from: FROM_EMAIL };
+function makeEntityRefHeader() {
+  return {
+    'X-Entity-Ref-ID': crypto.randomUUID()
+  };
+}
+
+async function sendClientWithDomainFallback(emailPayload) {
+  const primaryPayload = {
+    ...emailPayload,
+    from: CLIENT_FROM_EMAIL,
+    headers: { ...makeEntityRefHeader(), ...(emailPayload.headers || {}) }
+  };
   const res = await resend.emails.send(primaryPayload);
 
   if (
     res.error &&
     /not verified/i.test(String(res.error.message || '')) &&
-    FROM_EMAIL.toLowerCase() !== FALLBACK_FROM_EMAIL.toLowerCase()
+    CLIENT_FROM_EMAIL.toLowerCase() !== FALLBACK_CLIENT_FROM_EMAIL.toLowerCase()
   ) {
     console.warn(
-      `⚠️ Primary sender (${FROM_EMAIL}) domain is not yet verified in Resend; retrying with verified fallback (${FALLBACK_FROM_EMAIL}).`
+      `Primary client sender (${CLIENT_FROM_EMAIL}) domain not yet verified in Resend; using verified fallback (${FALLBACK_CLIENT_FROM_EMAIL}).`
     );
     return resend.emails.send({
       ...emailPayload,
-      from: FALLBACK_FROM_EMAIL,
-      replyTo: emailPayload.replyTo || INQUIRY_NOTIFICATION_EMAIL
+      from: FALLBACK_CLIENT_FROM_EMAIL,
+      replyTo: PRIMARY_ADMIN_EMAIL,
+      headers: { ...makeEntityRefHeader(), ...(emailPayload.headers || {}) }
+    });
+  }
+
+  return res;
+}
+
+async function sendAdminSystemEmail(emailPayload) {
+  const primaryPayload = {
+    ...emailPayload,
+    from: ADMIN_SYSTEM_FROM_EMAIL,
+    headers: { ...makeEntityRefHeader(), ...(emailPayload.headers || {}) }
+  };
+  const res = await resend.emails.send(primaryPayload);
+
+  if (
+    res.error &&
+    /not verified/i.test(String(res.error.message || '')) &&
+    ADMIN_SYSTEM_FROM_EMAIL.toLowerCase() !== FALLBACK_ADMIN_SYSTEM_FROM_EMAIL.toLowerCase()
+  ) {
+    return resend.emails.send({
+      ...emailPayload,
+      from: FALLBACK_ADMIN_SYSTEM_FROM_EMAIL,
+      headers: { ...makeEntityRefHeader(), ...(emailPayload.headers || {}) }
     });
   }
 
@@ -54,8 +97,35 @@ const INTERNAL_DETAIL_KEYS = new Set([
   'captchaAnswer'
 ]);
 
+const DUPLICATE_ADMIN_TOP_KEYS = new Set([
+  'fullName',
+  'name',
+  'email',
+  'phone'
+]);
+
+function getInquiryTypeLabel(type) {
+  switch (type) {
+    case 'w2_tax':
+      return 'Individual Tax Return (W-2)';
+    case '1099_tax':
+      return 'Self-Employed / 1099 Tax Return';
+    case 'firm_support':
+      return 'Tax Firm Back-Office Support';
+    case 'bookkeeping':
+      return 'Bookkeeping Services Inquiry';
+    case 'digital_services':
+      return 'Digital Services Inquiry';
+    case 'general_contact':
+    case 'contact':
+      return 'General Contact Inquiry';
+    default:
+      return 'Website Inquiry';
+  }
+}
+
 /**
- * Base email layout with mobile-first and light/dark theme styling
+ * Base email layout with Outlook / Exchange Online & mobile light/dark theme compatibility
  */
 function wrapEmailTemplate(contentHtml, preheaderText = '') {
   return `<!DOCTYPE html>
@@ -65,7 +135,7 @@ function wrapEmailTemplate(contentHtml, preheaderText = '') {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <meta name="supported-color-schemes" content="light dark">
-  <title>Rockwell Tax &amp; Digital Strategies</title>
+  <title>Rockwell Tax &amp; Digital Strategies Inc.</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -141,12 +211,24 @@ function wrapEmailTemplate(contentHtml, preheaderText = '') {
       background-color: #3892A9;
       color: #ffffff !important;
       text-decoration: none;
-      padding: 12px 28px;
+      padding: 12px 24px;
       border-radius: 6px;
       font-weight: 600;
       font-size: 14px;
       text-align: center;
-      margin: 15px 0;
+      margin: 6px 6px;
+    }
+    .btn-secondary {
+      display: inline-block;
+      background-color: #29211D;
+      color: #ffffff !important;
+      text-decoration: none;
+      padding: 12px 24px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 14px;
+      text-align: center;
+      margin: 6px 6px;
     }
     .email-footer {
       background-color: #faf8f5;
@@ -199,7 +281,7 @@ function wrapEmailTemplate(contentHtml, preheaderText = '') {
 </head>
 <body>
   <div style="display:none;font-size:1px;color:#f7f5f2;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">
-    ${preheaderText}
+    ${escapeHtml(preheaderText)}
   </div>
   <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0">
     <tr>
@@ -226,24 +308,29 @@ function wrapEmailTemplate(contentHtml, preheaderText = '') {
 }
 
 /**
- * 1. Send Client Confirmation Email (To Client's Email, Reply-To info@rockwelltaxdigital.com)
+ * 1. Send Client Confirmation Email (To Client's Email, Reply-To exclusively info@rockwelltaxdigital.com)
  */
 async function sendClientConfirmation({ to, name, type, details = {} }) {
-  let typeLabel = 'Inquiry';
-  if (type === 'w2_tax') typeLabel = 'Individual Tax Return (W-2)';
-  else if (type === '1099_tax') typeLabel = 'Self-Employed / 1099 Tax Return';
-  else if (type === 'firm_support') typeLabel = 'Tax Firm Back-Office Support';
-  else if (type === 'bookkeeping') typeLabel = 'Bookkeeping Services Inquiry';
-  else if (type === 'digital_services') typeLabel = 'Digital Services Inquiry';
+  const typeLabel = getInquiryTypeLabel(type);
 
-  const detailsList = Object.entries(details)
-    .filter(([k, v]) => v && typeof v !== 'object' && !INTERNAL_DETAIL_KEYS.has(k))
-    .map(([k, v]) => `<li style="margin-bottom:6px;"><strong>${formatKey(k)}:</strong> ${escapeHtml(formatDetailValue(k, v))}</li>`)
+  const visibleEntries = Object.entries(details).filter(
+    ([k, v]) => v && typeof v !== 'object' && !INTERNAL_DETAIL_KEYS.has(k)
+  );
+
+  const detailsList = visibleEntries
+    .map(
+      ([k, v]) =>
+        `<li style="margin-bottom:6px;"><strong>${escapeHtml(formatKey(k))}:</strong> ${escapeHtml(formatDetailValue(k, v))}</li>`
+    )
     .join('');
+
+  const plainDetails = visibleEntries
+    .map(([k, v]) => `- ${formatKey(k)}: ${formatDetailValue(k, v)}`)
+    .join('\n');
 
   const body = `
     <h2 style="font-family: Georgia, serif; font-size: 20px; color: #29211D; margin-top: 0;">Thank you, ${escapeHtml(name)}</h2>
-    <p>We have successfully received your inquiry for <strong>${typeLabel}</strong>.</p>
+    <p>We have successfully received your inquiry for <strong>${escapeHtml(typeLabel)}</strong>.</p>
     
     <div class="email-card">
       <h3 style="margin-top:0; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: #3892A9;">Inquiry Summary</h3>
@@ -262,109 +349,185 @@ async function sendClientConfirmation({ to, name, type, details = {} }) {
     <div class="email-card" style="border-left: 3px solid #3892A9;">
       <p style="margin: 0; font-size: 13.5px; line-height: 1.55;">
         <strong>Need to inquire about another service or update your details?</strong><br>
-        You are welcome to submit an additional inquiry on our website for Bookkeeping, Digital Services, or Firm Support—or simply <strong>reply directly to this email</strong> or write to <a href="mailto:${escapeHtml(INQUIRY_NOTIFICATION_EMAIL)}" style="color:#3892A9;">${escapeHtml(INQUIRY_NOTIFICATION_EMAIL)}</a>.
+        Simply <strong>reply directly to this email</strong> or write to <a href="mailto:${escapeHtml(PRIMARY_ADMIN_EMAIL)}" style="color:#3892A9;">${escapeHtml(PRIMARY_ADMIN_EMAIL)}</a>.
       </p>
     </div>
 
     <p style="margin-bottom: 0;">Warm regards,<br><strong>Rockwell Tax &amp; Digital Strategies Team</strong></p>
   `;
 
-  const html = wrapEmailTemplate(body, `Confirmation of your inquiry with Rockwell Tax & Digital Strategies Inc.`);
+  const html = wrapEmailTemplate(
+    body,
+    `Confirmation of your inquiry with Rockwell Tax & Digital Strategies Inc.`
+  );
+
+  const text = [
+    `Rockwell Tax & Digital Strategies Inc.`,
+    ``,
+    `Thank you, ${name}`,
+    `We have successfully received your inquiry for ${typeLabel}.`,
+    ``,
+    `INQUIRY SUMMARY`,
+    plainDetails || `- Inquiry logged with your contact details`,
+    ``,
+    `WHAT HAPPENS NEXT?`,
+    `1. Information Review: Fritzie and the Rockwell team will carefully review your inquiry details.`,
+    `2. Personalized Quote: We will reach out to discuss scope and provide a transparent, confirmed quote before any payment is requested.`,
+    `3. Secure Document Exchange: If you proceed with tax preparation, you will receive private access to an approved, encrypted document upload portal.`,
+    ``,
+    `Need to update your details? Simply reply to this email or contact ${PRIMARY_ADMIN_EMAIL}.`,
+    ``,
+    `Warm regards,`,
+    `Rockwell Tax & Digital Strategies Team`
+  ].join('\n');
 
   try {
     if (!resend) {
-      console.warn('⚠️ Resend is not initialized (missing RESEND_API_KEY).');
+      console.warn('Resend is not initialized (missing RESEND_API_KEY).');
       return { success: false, error: 'Resend API key missing' };
     }
 
-    const res = await sendWithDomainFallback({
+    const res = await sendClientWithDomainFallback({
       to: [to],
-      replyTo: INQUIRY_NOTIFICATION_EMAIL,
+      replyTo: PRIMARY_ADMIN_EMAIL,
       subject: `Inquiry Received: ${typeLabel} — Rockwell Tax & Digital Strategies`,
-      html
+      html,
+      text
     });
 
     if (res.error) {
-      console.error(`❌ Resend error sending confirmation to ${to}:`, res.error.message);
+      console.error(`Resend error sending confirmation to ${to}:`, res.error.message);
       return { success: false, error: res.error.message };
     }
 
     return { success: true, id: res.data?.id };
   } catch (err) {
-    console.error(`❌ Failed to send confirmation email to ${to}:`, err.message);
+    console.error(`Failed to send confirmation email to ${to}:`, err.message);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * 2. Send Admin Notification Email (Exclusively to info@rockwelltaxdigital.com, Reply-To Client)
+ * 2. Send Admin Notification Email (Hard-locked exclusively to info@rockwelltaxdigital.com)
+ *    Engineered for clean Microsoft 365 / GoDaddy Outlook Inbox placement:
+ *    - Uses dedicated "Rockwell Website Portal <notifications@...>" sender (avoids M365 User/Tenant Impersonation & Self-Spoof quarantine)
+ *    - Omits external free-webmail Reply-To header mismatch (avoids M365 BEC anti-phishing quarantine; includes 1-click mailto Reply button instead)
+ *    - Uses clean professional subject line & well-spaced plain-text multipart alternative
  */
 async function sendAdminNotification({ inquiry }) {
-  const { name, email, phone, type, service_requested, details = {} } = inquiry;
+  const { id, name, email, phone, type, service_requested, details = {} } = inquiry;
+  const typeLabel = getInquiryTypeLabel(type);
+  const serviceDisplay = service_requested || typeLabel;
 
-  const detailsList = Object.entries(details)
-    .filter(([k, v]) => v && typeof v !== 'object' && !INTERNAL_DETAIL_KEYS.has(k))
-    .map(([k, v]) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;">${formatKey(k)}</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;">${escapeHtml(formatDetailValue(k, v))}</td></tr>`)
-    .join('');
+  const extraEntries = Object.entries(details).filter(
+    ([k, v]) =>
+      v &&
+      typeof v !== 'object' &&
+      !INTERNAL_DETAIL_KEYS.has(k) &&
+      !DUPLICATE_ADMIN_TOP_KEYS.has(k)
+  );
+
+  const detailsRowsHtml = extraEntries
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;width:36%;vertical-align:top;">${escapeHtml(formatKey(k))}</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;">${escapeHtml(formatDetailValue(k, v))}</td></tr>`
+    )
+    .join('\n        ');
+
+  const detailsLinesText = extraEntries
+    .map(([k, v]) => `${formatKey(k)}: ${formatDetailValue(k, v)}`)
+    .join('\n');
+
+  const replyMailtoHref = `mailto:${encodeURIComponent(String(email || '').trim())}?subject=${encodeURIComponent(
+    `Re: Your ${typeLabel} — Rockwell Tax & Digital Strategies`
+  )}`;
 
   const body = `
-    <h2 style="font-family: Georgia, serif; font-size: 20px; color: #29211D; margin-top: 0;">New Inquiry Received!</h2>
-    <p>A new client has submitted a verified inquiry on the Rockwell website.</p>
+    <h2 style="font-family: Georgia, serif; font-size: 20px; color: #29211D; margin-top: 0;">New Inquiry Received</h2>
+    <p>A verified client inquiry has been submitted through the Rockwell website${id ? ` (Reference #${escapeHtml(String(id))})` : ''}.</p>
     
     <div class="email-card">
-      <table style="width:100%; border-collapse:collapse; font-size:14px;">
-        <tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;width:35%;">Client Name</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;">${escapeHtml(name)}</td></tr>
-        <tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;">Email Address</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;"><a href="mailto:${escapeHtml(email)}" style="color:#3892A9;">${escapeHtml(email)}</a></td></tr>
-        <tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;">Phone Number</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;">${escapeHtml(phone || 'Not provided')}</td></tr>
-        <tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;">Inquiry Type</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;"><strong style="color:#3892A9;">${escapeHtml(type)}</strong></td></tr>
-        ${service_requested ? `<tr><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;font-weight:600;">Service Requested</td><td style="padding:6px 10px;border-bottom:1px solid #e8e2da;">${escapeHtml(service_requested)}</td></tr>` : ''}
-        ${detailsList}
+      <table role="presentation" style="width:100%; border-collapse:collapse; font-size:14px;">
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;width:36%;vertical-align:top;">Client Name</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;">${escapeHtml(name)}</td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;vertical-align:top;">Email Address</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;"><a href="mailto:${escapeHtml(email)}" style="color:#3892A9;">${escapeHtml(email)}</a></td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;vertical-align:top;">Phone Number</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;">${escapeHtml(phone || 'Not provided')}</td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;vertical-align:top;">Inquiry Category</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;"><strong style="color:#3892A9;">${escapeHtml(typeLabel)}</strong></td></tr>
+        <tr><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;font-weight:600;vertical-align:top;">Service Requested</td><td style="padding:7px 10px;border-bottom:1px solid #e8e2da;vertical-align:top;">${escapeHtml(serviceDisplay)}</td></tr>
+        ${detailsRowsHtml}
       </table>
     </div>
 
-    <p style="text-align:center;">
-      <a href="${PUBLIC_SITE_URL}/admin" class="btn-primary">View in Admin Dashboard &rarr;</a>
+    <p style="text-align:center; margin: 22px 0 8px 0;">
+      <a href="${replyMailtoHref}" class="btn-primary">Reply to Client &rarr;</a>
+      <a href="${PUBLIC_SITE_URL}/admin" class="btn-secondary">Open Admin Dashboard</a>
     </p>
   `;
 
-  const html = wrapEmailTemplate(body, `New inquiry from ${name} (${type})`);
+  const html = wrapEmailTemplate(body, `New website inquiry from ${name} (${typeLabel})`);
+
+  const text = [
+    `Rockwell Tax & Digital Strategies Inc. — New Website Inquiry${id ? ` (#${id})` : ''}`,
+    ``,
+    `A verified client inquiry has been submitted on the Rockwell website.`,
+    ``,
+    `Client Name: ${name}`,
+    `Email Address: ${email}`,
+    `Phone Number: ${phone || 'Not provided'}`,
+    `Inquiry Category: ${typeLabel}`,
+    `Service Requested: ${serviceDisplay}`,
+    detailsLinesText,
+    ``,
+    `Reply to Client: mailto:${email}`,
+    `Admin Dashboard: ${PUBLIC_SITE_URL}/admin`
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   try {
     if (!resend) {
-      console.warn('⚠️ Resend is not initialized (missing RESEND_API_KEY).');
+      console.warn('Resend is not initialized (missing RESEND_API_KEY).');
       return { success: false, error: 'Resend API key missing' };
     }
 
-    const adminRecipients = INQUIRY_NOTIFICATION_EMAIL.split(',')
-      .map((e) => e.trim())
-      .filter(Boolean);
+    const adminRecipients = [PRIMARY_ADMIN_EMAIL];
 
-    const res = await sendWithDomainFallback({
+    const res = await sendAdminSystemEmail({
       to: adminRecipients,
-      replyTo: email,
-      subject: `🚨 [New Rockwell Inquiry] ${type.toUpperCase()}: ${name}`,
-      html
+      subject: `New Website Inquiry: ${name} — ${typeLabel}`,
+      html,
+      text
     });
 
     if (res.error) {
-      console.error(`❌ Resend error sending admin notification to ${adminRecipients.join(', ')}:`, res.error.message);
+      console.error(
+        `Resend error sending admin notification to ${adminRecipients.join(', ')}:`,
+        res.error.message
+      );
       return { success: false, error: res.error.message };
     }
 
     return { success: true, id: res.data?.id, recipients: adminRecipients };
   } catch (err) {
-    console.error(`❌ Failed to send admin notification:`, err.message);
+    console.error('Failed to send admin notification:', err.message);
     return { success: false, error: err.message };
   }
 }
 
 /**
- * 3. Send Password Reset Code (Valid for 2 minutes)
+ * 3. Send Admin Password Reset Code (Valid for 2 minutes)
+ *    Also routes a copy to info@rockwelltaxdigital.com if requested by a secondary admin login,
+ *    or directly to info@rockwelltaxdigital.com when requested by the primary admin.
  */
 async function sendPasswordResetCode({ to, code }) {
+  const cleanTarget = String(to || '').trim() || PRIMARY_ADMIN_EMAIL;
+  const recipients =
+    cleanTarget.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+      ? [PRIMARY_ADMIN_EMAIL]
+      : [cleanTarget, PRIMARY_ADMIN_EMAIL];
+
   const body = `
-    <h2 style="font-family: Georgia, serif; font-size: 20px; color: #29211D; margin-top: 0;">Password Reset Code</h2>
-    <p>You requested a password reset for your Rockwell Admin account (<strong>${escapeHtml(to)}</strong>).</p>
+    <h2 style="font-family: Georgia, serif; font-size: 20px; color: #29211D; margin-top: 0;">Admin Password Reset Code</h2>
+    <p>A password reset was requested for the Rockwell Admin account (<strong>${escapeHtml(cleanTarget)}</strong>).</p>
     
     <p>Please enter the following 6-digit verification code to proceed:</p>
     
@@ -373,37 +536,48 @@ async function sendPasswordResetCode({ to, code }) {
     </div>
 
     <p style="color: #b33924; font-weight: 600; text-align: center;">
-      ⏱️ This code will expire in exactly 2 minutes for security.
+      This verification code expires in 2 minutes for security.
     </p>
 
     <p style="font-size: 13px; color: #7a7068; margin-top: 24px;">
-      If you did not make this request, you can safely ignore this email. Your admin password will remain unchanged.
+      If you did not initiate this request, you can safely ignore this message. Your admin password will remain unchanged.
     </p>
   `;
 
-  const html = wrapEmailTemplate(body, `Your Rockwell Admin password reset code is ${code}`);
+  const html = wrapEmailTemplate(body, `Your Rockwell Admin verification code is ${code}`);
+
+  const text = [
+    `Rockwell Tax & Digital Strategies Inc. — Admin Password Reset Code`,
+    ``,
+    `A password reset was requested for the Rockwell Admin account (${cleanTarget}).`,
+    ``,
+    `Verification Code: ${code}`,
+    `(Expires in 2 minutes)`,
+    ``,
+    `If you did not initiate this request, you can safely ignore this message.`
+  ].join('\n');
 
   try {
     if (!resend) {
-      console.warn('⚠️ Resend is not initialized (missing RESEND_API_KEY).');
+      console.warn('Resend is not initialized (missing RESEND_API_KEY).');
       return { success: false, error: 'Resend API key missing' };
     }
 
-    const res = await sendWithDomainFallback({
-      to: [to],
-      replyTo: INQUIRY_NOTIFICATION_EMAIL,
-      subject: `🔑 ${code} is your Rockwell Admin verification code (Expires in 2 mins)`,
-      html
+    const res = await sendAdminSystemEmail({
+      to: recipients,
+      subject: `Rockwell Admin Verification Code: ${code}`,
+      html,
+      text
     });
 
     if (res.error) {
-      console.error(`❌ Resend error sending reset code to ${to}:`, res.error.message);
+      console.error(`Resend error sending reset code to ${recipients.join(', ')}:`, res.error.message);
       return { success: false, error: res.error.message };
     }
 
-    return { success: true, id: res.data?.id };
+    return { success: true, id: res.data?.id, recipients };
   } catch (err) {
-    console.error(`❌ Failed to send reset code to ${to}:`, err.message);
+    console.error(`Failed to send reset code to ${cleanTarget}:`, err.message);
     return { success: false, error: err.message };
   }
 }
@@ -446,6 +620,7 @@ function escapeHtml(str) {
 }
 
 module.exports = {
+  PRIMARY_ADMIN_EMAIL,
   INQUIRY_NOTIFICATION_EMAIL,
   sendClientConfirmation,
   sendAdminNotification,
