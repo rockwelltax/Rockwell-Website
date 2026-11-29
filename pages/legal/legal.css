@@ -84,9 +84,8 @@
 }
 
 .legal-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
+  position: relative;
+  padding-left: 1.25rem;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   line-height: var(--leading-relaxed);
@@ -94,12 +93,27 @@
 
 .legal-list li::before {
   content: '';
+  position: absolute;
+  left: 0;
+  top: 0.6em;
   width: 6px;
   height: 6px;
-  min-width: 6px;
   border-radius: 50%;
   background-color: var(--color-teal);
-  margin-top: 0.5em;
+}
+
+.legal-list li strong {
+  color: var(--color-brown);
+}
+
+.legal-list code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.875em;
+  background: rgba(56, 146, 169, 0.08);
+  color: var(--color-teal);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  word-break: break-word;
 }
 
 /* ── Callout ── */
