@@ -28,6 +28,18 @@ module.exports = async function handler(req, res) {
     return res.status(200).end();
   }
 
+  const action = String(req.query?.action || '').toLowerCase();
+
+  // ── GET /api/site-status?action=ha-status (Admin Only) ───────
+  if (req.method === 'GET' && action === 'ha-status') {
+    const adminCheck = await verifyAdminSession(req, { requireCsrf: false });
+    if (!adminCheck.ok) {
+      return res.status(401).json({ error: 'Unauthorized: Admin authentication required for HA metrics.' });
+    }
+    const haStatus = await db.getHaStatus();
+    return res.status(200).json({ success: true, ha: haStatus });
+  }
+
   // ── GET /api/site-status ──────────────────────────────────
   if (req.method === 'GET') {
     try {
@@ -69,9 +81,15 @@ module.exports = async function handler(req, res) {
 
       // Also check if requester has an active server-verified admin session (for Admin Preview UX)
       let isAdminAuthenticated = false;
+      let haStatus = null;
       if (req.headers?.cookie || req.headers?.authorization) {
         const adminCheck = await verifyAdminSession(req, { requireCsrf: false });
         isAdminAuthenticated = adminCheck.ok;
+        if (isAdminAuthenticated) {
+          try {
+            haStatus = await db.getHaStatus();
+          } catch (_) {}
+        }
       }
 
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
@@ -88,7 +106,8 @@ module.exports = async function handler(req, res) {
         server_time: serverIsoTime,
         server_timestamp: dbNow,
         updated_at: setting.updated_at,
-        updated_by: setting.updated_by || 'Admin'
+        updated_by: setting.updated_by || 'Admin',
+        ...(haStatus ? { ha: haStatus } : {})
       });
     } catch (err) {
       console.error('Error fetching site status:', err.message);
@@ -109,6 +128,25 @@ module.exports = async function handler(req, res) {
     const auth = await verifyAdminSession(req, { requireCsrf: true });
     if (!auth.ok) {
       return res.status(auth.statusCode).json({ error: auth.error });
+    }
+
+    if (action === 'ha-probe') {
+      try {
+        const updatedStatus = await db.triggerHealthCheck();
+        return res.status(200).json({ success: true, ha: updatedStatus });
+      } catch (err) {
+        return res.status(500).json({ error: `HA health probe error: ${err.message}` });
+      }
+    }
+
+    if (action === 'ha-sync') {
+      try {
+        const syncResult = await db.syncPending();
+        const updatedStatus = await db.getHaStatus();
+        return res.status(200).json({ success: true, result: syncResult, ha: updatedStatus });
+      } catch (err) {
+        return res.status(500).json({ error: `HA sync error: ${err.message}` });
+      }
     }
 
     try {

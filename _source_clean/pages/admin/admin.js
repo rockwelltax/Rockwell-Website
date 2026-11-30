@@ -464,8 +464,8 @@
       });
     }
 
-    // Export CSV
-    btnExportCsv.addEventListener('click', exportCSV);
+    // Export branded Excel workbook
+    btnExportCsv.addEventListener('click', exportExcel);
 
     // Modal close
     btnCloseModal.addEventListener('click', function () {
@@ -916,34 +916,165 @@
     detailModal.style.display = 'flex';
   }
 
-  /* ── 8. Export CSV ── */
-  function exportCSV() {
+  /* ── 8. Export branded Excel workbook ── */
+  async function exportExcel() {
     if (allInquiries.length === 0) {
       alert('No inquiries to export.');
       return;
     }
 
-    const headers = ['ID', 'Date', 'Type', 'Name', 'Email', 'Phone', 'Status', 'Service Requested', 'Details'];
-    const rows = allInquiries.map(i => [
-      i.id,
-      new Date(i.created_at).toISOString(),
-      i.type,
-      `"${(i.name || '').replace(/"/g, '""')}"`,
-      `"${(i.email || '').replace(/"/g, '""')}"`,
-      `"${(i.phone || '').replace(/"/g, '""')}"`,
-      i.status,
-      `"${(i.service_requested || '').replace(/"/g, '""')}"`,
-      `"${JSON.stringify(i.details || {}).replace(/"/g, '""')}"`
-    ]);
+    if (!window.ExcelJS) {
+      alert('The Excel export tool is still loading. Please try again in a moment.');
+      return;
+    }
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `rockwell_inquiries_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const originalLabel = btnExportCsv.innerHTML;
+    btnExportCsv.disabled = true;
+    btnExportCsv.textContent = 'Preparing Excel...';
+
+    try {
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'Rockwell Tax & Digital Strategies Inc.';
+      workbook.created = new Date();
+
+      const worksheet = workbook.addWorksheet('Client Inquiries', {
+        views: [{ state: 'frozen', ySplit: 6, showGridLines: false }]
+      });
+
+      const brandDark = '29211D';
+      const brandBlue = '3892A9';
+      const brandTan = 'BCA18A';
+      const lightTan = 'F8F6F3';
+      const headers = ['ID', 'Date Submitted', 'Inquiry Type', 'Client Name', 'Email Address', 'Phone Number', 'Status', 'Service Requested', 'Details'];
+      const rows = allInquiries.map(i => [
+        Number(i.id) || '',
+        i.created_at ? new Date(i.created_at) : '',
+        formatInquiryType(i.type),
+        i.name || '',
+        i.email || '',
+        i.phone || '',
+        formatStatus(i.status),
+        i.service_requested || '',
+        formatInquiryDetails(i.details)
+      ]);
+
+      worksheet.mergeCells('C1:I1');
+      worksheet.mergeCells('C2:I2');
+      worksheet.getCell('C1').value = 'Client Inquiries & Leads';
+      worksheet.getCell('C1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+      worksheet.getCell('C1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandDark}` } };
+      worksheet.getCell('C1').alignment = { vertical: 'middle' };
+      worksheet.getCell('C2').value = `Exported ${new Date().toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}`;
+      worksheet.getCell('C2').font = { name: 'Arial', size: 10, italic: true, color: { argb: `FF${brandDark}` } };
+      worksheet.getCell('C2').alignment = { vertical: 'middle' };
+      worksheet.getCell('C2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightTan}` } };
+
+      worksheet.getRow(1).height = 30;
+      worksheet.getRow(2).height = 20;
+      worksheet.getRange('A3:I3').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandTan}` } };
+      worksheet.getRow(4).height = 8;
+
+      try {
+        const logoResponse = await fetch('/assets/images/rockwell-logo.png');
+        if (logoResponse.ok) {
+          const logoBlob = await logoResponse.blob();
+          const logoDataUrl = await new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.readAsDataURL(logoBlob);
+          });
+          const logoId = workbook.addImage({ base64: logoDataUrl, extension: 'png' });
+          worksheet.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 118, height: 48 } });
+        }
+      } catch (_) {
+        // The file remains useful even if the logo cannot be downloaded.
+      }
+
+      worksheet.addTable({
+        name: 'ClientInquiriesTable',
+        ref: 'A6',
+        headerRow: true,
+        totalsRow: false,
+        style: { theme: 'TableStyleMedium2', showRowStripes: true },
+        columns: headers.map(name => ({ name })),
+        rows
+      });
+
+      const lastRow = rows.length + 6;
+      const cellBorder = {
+        top: { style: 'thin', color: { argb: 'FFE5DED7' } },
+        left: { style: 'thin', color: { argb: 'FFE5DED7' } },
+        bottom: { style: 'thin', color: { argb: 'FFE5DED7' } },
+        right: { style: 'thin', color: { argb: 'FFE5DED7' } }
+      };
+      for (let rowNumber = 6; rowNumber <= lastRow; rowNumber++) {
+        for (let columnNumber = 1; columnNumber <= headers.length; columnNumber++) {
+          const cell = worksheet.getRow(rowNumber).getCell(columnNumber);
+          cell.font = { name: 'Arial', size: 10, color: { argb: `FF${brandDark}` } };
+          cell.alignment = { vertical: 'middle', wrapText: true };
+          cell.border = cellBorder;
+        }
+      }
+      worksheet.getRow(6).height = 28;
+      worksheet.getRow(6).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+      worksheet.getRow(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandBlue}` } };
+      worksheet.getRow(6).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      worksheet.getColumn(1).width = 10;
+      worksheet.getColumn(2).width = 20;
+      worksheet.getColumn(3).width = 20;
+      worksheet.getColumn(4).width = 24;
+      worksheet.getColumn(5).width = 30;
+      worksheet.getColumn(6).width = 18;
+      worksheet.getColumn(7).width = 14;
+      worksheet.getColumn(8).width = 28;
+      worksheet.getColumn(9).width = 55;
+      worksheet.getColumn(2).numFmt = 'mmm d, yyyy h:mm AM/PM';
+
+      for (let rowNumber = 7; rowNumber <= lastRow; rowNumber++) {
+        const row = worksheet.getRow(rowNumber);
+        row.height = 34;
+        row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+        row.getCell(2).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        row.getCell(7).font = { name: 'Arial', size: 10, bold: true, color: { argb: `FF${brandDark}` } };
+      }
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `rockwell_inquiries_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Excel export failed:', error);
+      alert('Unable to create the Excel file. Please try again.');
+    } finally {
+      btnExportCsv.disabled = false;
+      btnExportCsv.innerHTML = originalLabel;
+    }
+  }
+
+  function formatInquiryType(type) {
+    return {
+      w2_tax: 'W-2 Individual Tax',
+      '1099_tax': '1099 Self-Employed Tax',
+      firm_support: 'Tax Firm Support',
+      bookkeeping: 'Bookkeeping',
+      digital_services: 'Digital Services'
+    }[type] || 'General Contact';
+  }
+
+  function formatStatus(status) {
+    return String(status || 'new').replace(/_/g, ' ').replace(/\b\w/g, character => character.toUpperCase());
+  }
+
+  function formatInquiryDetails(details) {
+    return Object.entries(details || {})
+      .map(([key, value]) => `${key.replace(/([A-Z])/g, ' $1').replace(/^./, character => character.toUpperCase())}: ${typeof value === 'object' ? JSON.stringify(value) : value}`)
+      .join('\n');
   }
 
   /* ── Helper Functions ── */
@@ -1098,6 +1229,7 @@
       const data = await res.json();
       currentSitePublishing = data;
       renderPublishingUI(data);
+      if (data.ha) renderHaStatusUI(data.ha);
     } catch (err) {
       console.warn('Failed to load publishing status:', err);
     }
@@ -1279,6 +1411,130 @@
       }
     }
   }
+
+  function renderHaStatusUI(ha) {
+    if (!ha) return;
+
+    const clusterBadge = document.getElementById('ha-cluster-badge');
+    const clusterDot = document.getElementById('ha-cluster-dot');
+    const clusterBadgeText = document.getElementById('ha-cluster-badge-text');
+    const clusterDetail = document.getElementById('ha-cluster-detail');
+
+    const neonDot = document.getElementById('ha-neon-dot');
+    const neonStatus = document.getElementById('ha-neon-status');
+    const neonLatency = document.getElementById('ha-neon-latency');
+
+    const supDot = document.getElementById('ha-supabase-dot');
+    const supStatus = document.getElementById('ha-supabase-status');
+    const supLatency = document.getElementById('ha-supabase-latency');
+
+    const syncPending = document.getElementById('ha-sync-pending');
+    const syncLast = document.getElementById('ha-sync-last');
+
+    if (!clusterBadge) return;
+
+    const activeDb = ha.activeDatabase === 'supabase' ? 'Supabase (Secondary Active)' : 'Neon (Primary Active)';
+    const state = ha.state || 'NORMAL';
+
+    if (state === 'NORMAL') {
+      clusterBadge.style.background = '#ecfdf5';
+      clusterBadge.style.color = '#065f46';
+      clusterBadge.style.border = '1px solid #a7f3d0';
+      if (clusterDot) clusterDot.style.background = '#10b981';
+      if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Normal';
+    } else if (state === 'FAILOVER') {
+      clusterBadge.style.background = '#fffbeb';
+      clusterBadge.style.color = '#92400e';
+      clusterBadge.style.border = '1px solid #fde68a';
+      if (clusterDot) clusterDot.style.background = '#f59e0b';
+      if (clusterBadgeText) clusterBadgeText.textContent = 'Failover Active';
+    } else if (state === 'RECOVERING' || state === 'FAILBACK') {
+      clusterBadge.style.background = '#eff6ff';
+      clusterBadge.style.color = '#1e40af';
+      clusterBadge.style.border = '1px solid #bfdbfe';
+      if (clusterDot) clusterDot.style.background = '#3b82f6';
+      if (clusterBadgeText) clusterBadgeText.textContent = 'Synchronizing & Recovering';
+    } else {
+      clusterBadge.style.background = '#fef2f2';
+      clusterBadge.style.color = '#991b1b';
+      clusterBadge.style.border = '1px solid #fecaca';
+      if (clusterDot) clusterDot.style.background = '#ef4444';
+      if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Degraded';
+    }
+
+    if (clusterDetail) clusterDetail.textContent = `Active Node: ${activeDb}`;
+
+    // Neon Node
+    const neon = ha.nodes?.neon || {};
+    if (neon.healthy) {
+      if (neonDot) neonDot.style.background = '#10b981';
+      if (neonStatus) neonStatus.textContent = 'Online';
+      if (neonLatency) neonLatency.textContent = `(${neon.latencyMs ?? '--'}ms)`;
+    } else {
+      if (neonDot) neonDot.style.background = '#ef4444';
+      if (neonStatus) neonStatus.textContent = 'Offline / Error';
+      if (neonLatency) neonLatency.textContent = neon.lastError ? `(${neon.lastError.slice(0, 30)})` : '(--)';
+    }
+
+    // Supabase Node
+    const supabase = ha.nodes?.supabase || {};
+    if (!ha.hasSupabaseConfigured) {
+      if (supDot) supDot.style.background = '#94a3b8';
+      if (supStatus) supStatus.textContent = 'Not Configured (Neon Standalone)';
+      if (supLatency) supLatency.textContent = '';
+    } else if (supabase.healthy) {
+      if (supDot) supDot.style.background = '#10b981';
+      if (supStatus) supStatus.textContent = ha.activeDatabase === 'supabase' ? 'Active' : 'Standby / Synchronized';
+      if (supLatency) supLatency.textContent = `(${supabase.latencyMs ?? '--'}ms)`;
+    } else {
+      if (supDot) supDot.style.background = '#ef4444';
+      if (supStatus) supStatus.textContent = 'Offline / Error';
+      if (supLatency) supLatency.textContent = supabase.lastError ? `(${supabase.lastError.slice(0, 30)})` : '(--)';
+    }
+
+    // Outbox stats
+    const activeOutbox = ha.activeDatabase === 'supabase' ? ha.outbox?.supabase : ha.outbox?.neon;
+    const pendingCount = activeOutbox?.pending || 0;
+    if (syncPending) syncPending.textContent = `${pendingCount} pending`;
+    if (syncLast) {
+      syncLast.textContent = activeOutbox?.lastSync
+        ? `| Last sync: ${new Date(activeOutbox.lastSync).toLocaleTimeString()}`
+        : '| Continuous outbox sync';
+    }
+  }
+
+  // Bind HA control buttons
+  document.getElementById('btn-ha-probe')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-ha-probe');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(`${API_SITE_STATUS}?action=ha-probe`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken || '' }
+      });
+      const data = await res.json();
+      if (data.ha) renderHaStatusUI(data.ha);
+    } catch (_) {} finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-ha-sync')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-ha-sync');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(`${API_SITE_STATUS}?action=ha-sync`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken || '' }
+      });
+      const data = await res.json();
+      if (data.ha) renderHaStatusUI(data.ha);
+    } catch (_) {} finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   function validateScheduleInput() {
     if (!pubDatetimeInput) return false;

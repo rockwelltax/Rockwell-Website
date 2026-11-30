@@ -35,6 +35,14 @@ function resolveMigrationUrl(target) {
       subEnv.DATABASE_URL
     );
   }
+  if (target === 'supabase') {
+    return (
+      process.env.SUPABASE_DATABASE_URL ||
+      rootEnv.SUPABASE_DATABASE_URL ||
+      process.env.DEV_SUPABASE_DATABASE_URL ||
+      rootEnv.DEV_SUPABASE_DATABASE_URL
+    );
+  }
   return (
     process.env.DEV_MIGRATION_DATABASE_URL ||
     rootEnv.DEV_MIGRATION_DATABASE_URL ||
@@ -195,6 +203,12 @@ async function runMigrations() {
 
     console.log('  ✅ Schema tables, additive columns, and indexes applied.');
 
+    // 4b. High Availability & Transactional Outbox Schema
+    const { HA_SCHEMA_SQL, buildTriggersSql } = require('../lib/ha/schema');
+    await client.query(HA_SCHEMA_SQL);
+    await client.query(buildTriggersSql());
+    console.log('  ✅ High Availability tables (ha_outbox, ha_sync_log, ha_cluster_state) and CDC triggers applied.');
+
     // 5. Optional Least-Privilege Role Provisioning & Verification
     const appRolePass = process.env.APP_DB_PASSWORD || rootEnv.APP_DB_PASSWORD;
     if (appRolePass) {
@@ -232,6 +246,9 @@ async function runMigrations() {
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE login_rate_limits TO rockwell_app_user`);
       await client.query(`GRANT SELECT, INSERT, UPDATE ON TABLE site_settings TO rockwell_app_user`);
       await client.query(`GRANT SELECT, INSERT ON TABLE security_audit_logs TO rockwell_app_user`);
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ha_outbox TO rockwell_app_user`);
+      await client.query(`GRANT SELECT, INSERT ON TABLE ha_sync_log TO rockwell_app_user`);
+      await client.query(`GRANT SELECT, INSERT, UPDATE ON TABLE ha_cluster_state TO rockwell_app_user`);
       await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO rockwell_app_user`);
 
       // Verify zero TRUNCATE privileges

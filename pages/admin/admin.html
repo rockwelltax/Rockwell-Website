@@ -189,7 +189,7 @@
           <div class="admin-header-buttons">
             <button id="btn-export-csv" class="btn btn--outline-dark btn--sm">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-              Export CSV
+              Export Excel
             </button>
           </div>
         </div>
@@ -313,6 +313,53 @@
                 <span class="pub-chip"><strong id="pub-preview-h">00</strong>h</span>
                 <span class="pub-chip"><strong id="pub-preview-m">00</strong>m</span>
                 <span class="pub-chip"><strong id="pub-preview-s">00</strong>s</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══════════════════════════════════════════════
+             HIGH AVAILABILITY DATABASE MONITORING
+             ══════════════════════════════════════════════ -->
+        <section class="admin-publish-card" id="ha-database-card" aria-label="High Availability Database Cluster Status" style="margin-bottom: 24px;">
+          <div class="admin-publish-card__main" style="padding-bottom: 16px;">
+            <div class="admin-publish-meta">
+              <div class="admin-publish-title-row">
+                <span class="admin-publish-badge" id="ha-cluster-badge" style="background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0;">
+                  <span class="admin-publish-badge__dot" id="ha-cluster-dot" style="background:#10b981;"></span>
+                  <span id="ha-cluster-badge-text">Cluster Normal</span>
+                </span>
+                <span class="admin-publish-time" id="ha-cluster-detail">Active: Neon (Primary)</span>
+              </div>
+              <h2 class="admin-publish-title" style="font-size: 1.15rem; margin-top: 4px;">High Availability Database Cluster</h2>
+              <p class="admin-publish-desc">
+                Real-time health, failover routing, and bidirectional data synchronization between Neon (Primary) and Supabase (Standby).
+              </p>
+            </div>
+
+            <!-- HA Cluster Status Pills -->
+            <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:12px;">
+              <div style="background:var(--bg-alt, #f8fafc); border:1px solid var(--border-color, #e2e8f0); border-radius:8px; padding:8px 14px; font-size:0.82rem; display:flex; gap:8px; align-items:center;">
+                <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#10b981;" id="ha-neon-dot"></span>
+                <strong>Neon (Primary):</strong> <span id="ha-neon-status">Online</span>
+                <span id="ha-neon-latency" style="color:#64748b; font-size:0.75rem;">(--ms)</span>
+              </div>
+              <div style="background:var(--bg-alt, #f8fafc); border:1px solid var(--border-color, #e2e8f0); border-radius:8px; padding:8px 14px; font-size:0.82rem; display:flex; gap:8px; align-items:center;">
+                <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#94a3b8;" id="ha-supabase-dot"></span>
+                <strong>Supabase (Standby):</strong> <span id="ha-supabase-status">Standby</span>
+                <span id="ha-supabase-latency" style="color:#64748b; font-size:0.75rem;">(--ms)</span>
+              </div>
+              <div style="background:var(--bg-alt, #f8fafc); border:1px solid var(--border-color, #e2e8f0); border-radius:8px; padding:8px 14px; font-size:0.82rem; display:flex; gap:8px; align-items:center;">
+                <strong>Sync Outbox:</strong> <span id="ha-sync-pending">0 pending</span>
+                <span id="ha-sync-last" style="color:#64748b; font-size:0.75rem;">| Last sync: Just now</span>
+              </div>
+              <div style="margin-left:auto; display:flex; gap:8px;">
+                <button type="button" id="btn-ha-probe" class="btn btn--outline-dark btn--sm" style="font-size:0.78rem; padding:6px 12px;">
+                  Probe Health
+                </button>
+                <button type="button" id="btn-ha-sync" class="btn btn--outline-dark btn--sm" style="font-size:0.78rem; padding:6px 12px;">
+                  Sync Now
+                </button>
               </div>
             </div>
           </div>
@@ -552,6 +599,7 @@
   <!-- Toast Notification Container -->
   <div class="admin-toast-container" id="admin-toast-container"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="/pages/admin/admin.js"></script>
 </body>
 </html>
