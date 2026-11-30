@@ -971,7 +971,10 @@
 
       worksheet.getRow(1).height = 30;
       worksheet.getRow(2).height = 20;
-      worksheet.getRange('A3:I3').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandTan}` } };
+      worksheet.getRow(3).height = 6;
+      for (let col = 1; col <= headers.length; col++) {
+        worksheet.getRow(3).getCell(col).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandTan}` } };
+      }
       worksheet.getRow(4).height = 8;
 
       try {
