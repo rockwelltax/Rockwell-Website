@@ -68,6 +68,11 @@ module.exports = async function handler(req, res) {
     const cleanPassword = String(password).trim();
 
     try {
+      // Test database connectivity first
+      if (!db || !db.query) {
+        throw new Error('Database connection not available');
+      }
+
       const rateCheck = await db.query(
         `SELECT * FROM login_rate_limits
          WHERE ip_address = $1 AND LOWER(email) = LOWER($2)
@@ -149,7 +154,14 @@ module.exports = async function handler(req, res) {
         user: { email: adminUser.email }
       });
     } catch (err) {
-      console.error('Login error:', err.message);
+      console.error('Login error:', err.message, err.stack);
+      await logSecurityEvent({
+        eventType: 'admin_login_error',
+        severity: 'error',
+        actorEmail: cleanEmail || 'unknown',
+        ipAddress: ip,
+        metadata: { error: err.message, stack: err.stack?.slice(0, 500) }
+      }).catch(() => {});
       return res.status(500).json({ error: 'Internal server error during authentication' });
     }
   }
