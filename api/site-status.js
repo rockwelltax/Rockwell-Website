@@ -36,7 +36,7 @@ module.exports = async function handler(req, res) {
     if (!adminCheck.ok) {
       return res.status(401).json({ error: 'Unauthorized: Admin authentication required for HA metrics.' });
     }
-    const haStatus = await db.getHaStatus();
+    const haStatus = await db.getHaStatus({ autoSync: true });
     return res.status(200).json({ success: true, ha: haStatus });
   }
 
@@ -87,7 +87,7 @@ module.exports = async function handler(req, res) {
         isAdminAuthenticated = adminCheck.ok;
         if (isAdminAuthenticated) {
           try {
-            haStatus = await db.getHaStatus();
+            haStatus = await db.getHaStatus({ autoSync: true });
           } catch (_) {}
         }
       }
@@ -201,6 +201,7 @@ module.exports = async function handler(req, res) {
          DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [JSON.stringify(newSetting)]
       );
+      await db.syncPending().catch(() => {});
 
       await logSecurityEvent({
         eventType: 'site_status_changed',

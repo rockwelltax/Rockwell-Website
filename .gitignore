@@ -25,3 +25,6 @@ backups/
 node_modules/
 npm-debug.log*
 .neon
+
+.vercel
+.env*

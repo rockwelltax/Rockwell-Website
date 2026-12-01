@@ -1566,6 +1566,20 @@
     }
   });
 
+  // Automatically poll & sync HA cluster status every 15s while Admin Portal is visible
+  setInterval(async () => {
+    if (document.hidden || !csrfToken) return;
+    try {
+      const res = await fetch(`${API_SITE_STATUS}?action=ha-status&t=${Date.now()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ha) renderHaStatusUI(data.ha);
+    } catch (_) {}
+  }, 15000);
+
   function validateScheduleInput() {
     if (!pubDatetimeInput) return false;
 
