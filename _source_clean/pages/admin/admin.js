@@ -1461,35 +1461,35 @@
     const syncPending = document.getElementById('ha-sync-pending');
     const syncLast = document.getElementById('ha-sync-last');
 
-    if (!clusterBadge) return;
-
     const activeDb = ha.activeDatabase === 'supabase' ? 'Supabase (Secondary Active)' : 'Neon (Primary Active)';
     const state = ha.state || 'NORMAL';
 
-    if (state === 'NORMAL') {
-      clusterBadge.style.background = '#ecfdf5';
-      clusterBadge.style.color = '#065f46';
-      clusterBadge.style.border = '1px solid #a7f3d0';
-      if (clusterDot) clusterDot.style.background = '#10b981';
-      if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Normal';
-    } else if (state === 'FAILOVER') {
-      clusterBadge.style.background = '#fffbeb';
-      clusterBadge.style.color = '#92400e';
-      clusterBadge.style.border = '1px solid #fde68a';
-      if (clusterDot) clusterDot.style.background = '#f59e0b';
-      if (clusterBadgeText) clusterBadgeText.textContent = 'Failover Active';
-    } else if (state === 'RECOVERING' || state === 'FAILBACK') {
-      clusterBadge.style.background = '#eff6ff';
-      clusterBadge.style.color = '#1e40af';
-      clusterBadge.style.border = '1px solid #bfdbfe';
-      if (clusterDot) clusterDot.style.background = '#3b82f6';
-      if (clusterBadgeText) clusterBadgeText.textContent = 'Synchronizing & Recovering';
-    } else {
-      clusterBadge.style.background = '#fef2f2';
-      clusterBadge.style.color = '#991b1b';
-      clusterBadge.style.border = '1px solid #fecaca';
-      if (clusterDot) clusterDot.style.background = '#ef4444';
-      if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Degraded';
+    if (clusterBadge) {
+      if (state === 'NORMAL') {
+        clusterBadge.style.background = '#ecfdf5';
+        clusterBadge.style.color = '#065f46';
+        clusterBadge.style.border = '1px solid #a7f3d0';
+        if (clusterDot) clusterDot.style.background = '#10b981';
+        if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Normal';
+      } else if (state === 'FAILOVER') {
+        clusterBadge.style.background = '#fffbeb';
+        clusterBadge.style.color = '#92400e';
+        clusterBadge.style.border = '1px solid #fde68a';
+        if (clusterDot) clusterDot.style.background = '#f59e0b';
+        if (clusterBadgeText) clusterBadgeText.textContent = 'Failover Active';
+      } else if (state === 'RECOVERING' || state === 'FAILBACK') {
+        clusterBadge.style.background = '#eff6ff';
+        clusterBadge.style.color = '#1e40af';
+        clusterBadge.style.border = '1px solid #bfdbfe';
+        if (clusterDot) clusterDot.style.background = '#3b82f6';
+        if (clusterBadgeText) clusterBadgeText.textContent = 'Synchronizing & Recovering';
+      } else {
+        clusterBadge.style.background = '#fef2f2';
+        clusterBadge.style.color = '#991b1b';
+        clusterBadge.style.border = '1px solid #fecaca';
+        if (clusterDot) clusterDot.style.background = '#ef4444';
+        if (clusterBadgeText) clusterBadgeText.textContent = 'Cluster Degraded';
+      }
     }
 
     if (clusterDetail) clusterDetail.textContent = `Active Node: ${activeDb}`;
