@@ -1000,7 +1000,7 @@
         ref: 'A6',
         headerRow: true,
         totalsRow: false,
-        style: { theme: 'TableStyleMedium2', showRowStripes: true },
+        style: { theme: 'TableStyleLight1', showRowStripes: false },
         columns: headers.map(name => ({ name })),
         rows
       });
@@ -1037,6 +1037,14 @@
 
       for (let rowNumber = 7; rowNumber <= lastRow; rowNumber++) {
         const row = worksheet.getRow(rowNumber);
+        // Alternating row stripe — only across data columns A:I
+        const isEvenRow = (rowNumber % 2 === 0);
+        const stripeFill = isEvenRow
+          ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8F4F7' } }   // light teal tint
+          : { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };  // white
+        for (let col = 1; col <= headers.length; col++) {
+          row.getCell(col).fill = stripeFill;
+        }
         // Auto-fit row height based on Details cell content (col 9, width 58 chars)
         const detailsCell = row.getCell(9);
         const detailsText = detailsCell.value ? String(detailsCell.value) : '';
