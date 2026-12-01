@@ -1000,7 +1000,7 @@
         ref: 'A6',
         headerRow: true,
         totalsRow: false,
-        style: { theme: 'TableStyleLight1', showRowStripes: false },
+        style: { theme: null, showRowStripes: false },
         columns: headers.map(name => ({ name })),
         rows
       });
@@ -1021,9 +1021,13 @@
         }
       }
       worksheet.getRow(6).height = 28;
-      worksheet.getRow(6).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
-      worksheet.getRow(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandBlue}` } };
-      worksheet.getRow(6).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      // Set header cells individually — row-level fill doesn't override table style
+      for (let col = 1; col <= headers.length; col++) {
+        const cell = worksheet.getRow(6).getCell(col);
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandBlue}` } };
+        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      }
       worksheet.getColumn(1).width = 10;
       worksheet.getColumn(2).width = 22;
       worksheet.getColumn(3).width = 22;
