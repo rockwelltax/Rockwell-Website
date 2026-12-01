@@ -960,16 +960,18 @@
 
       worksheet.mergeCells('A1:I1');
       worksheet.mergeCells('A2:I2');
-      worksheet.getCell('A1').value = 'Client Inquiries & Leads';
-      worksheet.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+      // Fill the full merged row with dark background
       worksheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandDark}` } };
-      worksheet.getCell('A1').alignment = { vertical: 'middle', indent: 1 };
+      worksheet.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightTan}` } };
+      // Title text — indented to clear the logo (logo spans ~2 cols at col A width 10 + col B width 22)
+      worksheet.getCell('A1').value = '        Client Inquiries & Leads';
+      worksheet.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+      worksheet.getCell('A1').alignment = { vertical: 'middle' };
       worksheet.getCell('A2').value = `Exported ${new Date().toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}`;
       worksheet.getCell('A2').font = { name: 'Arial', size: 10, italic: true, color: { argb: `FF${brandDark}` } };
-      worksheet.getCell('A2').alignment = { vertical: 'middle', indent: 1 };
-      worksheet.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightTan}` } };
+      worksheet.getCell('A2').alignment = { vertical: 'middle', indent: 10 };
 
-      worksheet.getRow(1).height = 30;
+      worksheet.getRow(1).height = 38;
       worksheet.getRow(2).height = 20;
       worksheet.getRow(3).height = 6;
       for (let col = 1; col <= headers.length; col++) {
