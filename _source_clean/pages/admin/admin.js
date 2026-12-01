@@ -958,16 +958,16 @@
         formatInquiryDetails(i.details)
       ]);
 
-      worksheet.mergeCells('C1:I1');
-      worksheet.mergeCells('C2:I2');
-      worksheet.getCell('C1').value = 'Client Inquiries & Leads';
-      worksheet.getCell('C1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
-      worksheet.getCell('C1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandDark}` } };
-      worksheet.getCell('C1').alignment = { vertical: 'middle' };
-      worksheet.getCell('C2').value = `Exported ${new Date().toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}`;
-      worksheet.getCell('C2').font = { name: 'Arial', size: 10, italic: true, color: { argb: `FF${brandDark}` } };
-      worksheet.getCell('C2').alignment = { vertical: 'middle' };
-      worksheet.getCell('C2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightTan}` } };
+      worksheet.mergeCells('A1:I1');
+      worksheet.mergeCells('A2:I2');
+      worksheet.getCell('A1').value = 'Client Inquiries & Leads';
+      worksheet.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+      worksheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandDark}` } };
+      worksheet.getCell('A1').alignment = { vertical: 'middle', indent: 1 };
+      worksheet.getCell('A2').value = `Exported ${new Date().toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })}`;
+      worksheet.getCell('A2').font = { name: 'Arial', size: 10, italic: true, color: { argb: `FF${brandDark}` } };
+      worksheet.getCell('A2').alignment = { vertical: 'middle', indent: 1 };
+      worksheet.getCell('A2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${lightTan}` } };
 
       worksheet.getRow(1).height = 30;
       worksheet.getRow(2).height = 20;
@@ -1014,7 +1014,7 @@
         for (let columnNumber = 1; columnNumber <= headers.length; columnNumber++) {
           const cell = worksheet.getRow(rowNumber).getCell(columnNumber);
           cell.font = { name: 'Arial', size: 10, color: { argb: `FF${brandDark}` } };
-          cell.alignment = { vertical: 'middle', wrapText: true };
+          cell.alignment = { vertical: 'top', wrapText: true };
           cell.border = cellBorder;
         }
       }
@@ -1023,22 +1023,35 @@
       worksheet.getRow(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${brandBlue}` } };
       worksheet.getRow(6).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       worksheet.getColumn(1).width = 10;
-      worksheet.getColumn(2).width = 20;
-      worksheet.getColumn(3).width = 20;
-      worksheet.getColumn(4).width = 24;
-      worksheet.getColumn(5).width = 30;
+      worksheet.getColumn(2).width = 22;
+      worksheet.getColumn(3).width = 22;
+      worksheet.getColumn(4).width = 26;
+      worksheet.getColumn(5).width = 32;
       worksheet.getColumn(6).width = 18;
       worksheet.getColumn(7).width = 14;
-      worksheet.getColumn(8).width = 28;
-      worksheet.getColumn(9).width = 55;
+      worksheet.getColumn(8).width = 30;
+      worksheet.getColumn(9).width = 58;
       worksheet.getColumn(2).numFmt = 'mmm d, yyyy h:mm AM/PM';
 
       for (let rowNumber = 7; rowNumber <= lastRow; rowNumber++) {
         const row = worksheet.getRow(rowNumber);
-        row.height = 34;
-        row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
-        row.getCell(2).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        // Auto-fit row height based on Details cell content (col 9, width 58 chars)
+        const detailsCell = row.getCell(9);
+        const detailsText = detailsCell.value ? String(detailsCell.value) : '';
+        const lineCount = detailsText.split('\n').reduce((acc, line) => {
+          return acc + Math.max(1, Math.ceil(line.length / 56));
+        }, 0);
+        row.height = Math.max(20, lineCount * 15);
+        row.getCell(1).alignment = { horizontal: 'center', vertical: 'top' };
+        row.getCell(2).alignment = { horizontal: 'center', vertical: 'top', wrapText: true };
+        row.getCell(3).alignment = { vertical: 'top', wrapText: true };
+        row.getCell(4).alignment = { vertical: 'top', wrapText: true };
+        row.getCell(5).alignment = { vertical: 'top', wrapText: true };
+        row.getCell(6).alignment = { vertical: 'top', wrapText: true };
         row.getCell(7).font = { name: 'Arial', size: 10, bold: true, color: { argb: `FF${brandDark}` } };
+        row.getCell(7).alignment = { horizontal: 'center', vertical: 'top' };
+        row.getCell(8).alignment = { vertical: 'top', wrapText: true };
+        row.getCell(9).alignment = { vertical: 'top', wrapText: true };
       }
 
       const buffer = await workbook.xlsx.writeBuffer();
