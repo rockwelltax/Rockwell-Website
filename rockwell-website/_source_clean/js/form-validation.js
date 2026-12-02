@@ -931,7 +931,290 @@
         return;
       }
 
-      submitForm(form);
+      // Verify security challenge before opening confirmation preview
+      if (activeSecurityMode === 'turnstile' && activeTurnstileSiteKey && turnstileWidgets.has(form)) {
+        let tToken = '';
+        try {
+          tToken = window.turnstile ? (window.turnstile.getResponse(turnstileWidgets.get(form)) || '') : '';
+        } catch (_) {}
+        if (!tToken) {
+          showSubmitError(form, 'Please complete the security verification check before submitting.');
+          return;
+        }
+      } else if (captchaWidgets.has(form)) {
+        const capState = captchaWidgets.get(form);
+        const capVal = (capState.inputEl ? capState.inputEl.value : '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '');
+        if (!capState.token) {
+          capState.refresh();
+          showSubmitError(form, 'A fresh security verification code was loaded. Please enter the 5 characters shown.');
+          if (capState.inputEl) capState.inputEl.focus();
+          return;
+        }
+        if (capVal.length !== 5) {
+          if (capState.inputEl) {
+            capState.inputEl.style.borderColor = '#C53B27';
+            capState.inputEl.focus();
+          }
+          showSubmitError(form, 'Please enter the 5-character security code shown in the verification box.');
+          return;
+        }
+      }
+
+      clearSubmitError(form);
+      showConfirmationModal(form, function () {
+        submitForm(form);
+      });
+    });
+  }
+
+  /* ── Pre-Submit Confirmation Preview Modal ── */
+  function injectConfirmModalStyles() {
+    if (document.getElementById('rw-confirm-modal-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'rw-confirm-modal-styles';
+    style.textContent = [
+      '.rw-cm-backdrop{position:fixed;inset:0;z-index:9999;background:rgba(41,33,29,0.56);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:1rem;opacity:0;transition:opacity 0.18s ease;}',
+      '.rw-cm-backdrop.is-visible{opacity:1;}',
+      '.rw-cm-dialog{background:#FFFFFF;color:var(--color-brown,#29211D);width:100%;max-width:560px;max-height:90vh;border-radius:14px;box-shadow:0 24px 60px rgba(25,20,17,0.28);border:1px solid rgba(188,161,138,0.4);display:flex;flex-direction:column;overflow:hidden;transform:translateY(8px) scale(0.985);transition:transform 0.18s ease;}',
+      '.rw-cm-backdrop.is-visible .rw-cm-dialog{transform:translateY(0) scale(1);}',
+      '.rw-cm-header{padding:1.25rem 1.4rem 1rem;border-bottom:1px solid #EAE4DC;background:#FAF7F3;display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;}',
+      '.rw-cm-eyebrow{font-size:0.7rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-teal,#3892A9);margin:0 0 0.25rem;}',
+      '.rw-cm-title{font-family:var(--font-serif,Georgia,serif);font-size:1.35rem;line-height:1.25;margin:0;color:var(--color-brown,#29211D);}',
+      '.rw-cm-subtitle{font-size:0.84rem;color:var(--color-text-muted,#6B625B);margin:0.35rem 0 0;line-height:1.45;}',
+      '.rw-cm-close{background:transparent;border:1px solid transparent;border-radius:8px;width:32px;height:32px;font-size:1.25rem;line-height:1;color:#6B625B;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background 0.15s ease,color 0.15s ease;}',
+      '.rw-cm-close:hover{background:#EFE9E1;color:#29211D;}',
+      '.rw-cm-body{padding:1.1rem 1.4rem;overflow-y:auto;flex:1 1 auto;}',
+      '.rw-cm-list{margin:0;padding:0;list-style:none;border:1px solid #EAE4DC;border-radius:10px;overflow:hidden;background:#FFFFFF;}',
+      '.rw-cm-row{display:grid;grid-template-columns:165px 1fr;gap:0.65rem 1rem;padding:0.7rem 0.95rem;border-bottom:1px solid #F2EDE6;font-size:0.875rem;line-height:1.45;align-items:baseline;}',
+      '.rw-cm-row:last-child{border-bottom:none;}',
+      '.rw-cm-row:nth-child(even){background:#FCFBF9;}',
+      '.rw-cm-label{font-weight:600;color:#5C524B;font-size:0.8rem;}',
+      '.rw-cm-val{color:#29211D;word-break:break-word;white-space:pre-wrap;}',
+      '.rw-cm-note{margin:0.85rem 0 0;font-size:0.78rem;color:#6B625B;line-height:1.45;}',
+      '.rw-cm-footer{padding:1rem 1.4rem;border-top:1px solid #EAE4DC;background:#FAF7F3;display:flex;justify-content:flex-end;gap:0.75rem;flex-wrap:wrap;}',
+      '.rw-cm-btn-back{background:#FFFFFF;color:#29211D;border:1.5px solid #D2C7BC;border-radius:8px;padding:0.65rem 1.15rem;font-family:inherit;font-size:0.875rem;font-weight:600;cursor:pointer;transition:background 0.15s ease,border-color 0.15s ease;}',
+      '.rw-cm-btn-back:hover{background:#F5EFE8;border-color:#B5A799;}',
+      '.rw-cm-btn-confirm{background:var(--color-teal,#3892A9);color:#FFFFFF;border:1.5px solid var(--color-teal,#3892A9);border-radius:8px;padding:0.65rem 1.35rem;font-family:inherit;font-size:0.875rem;font-weight:600;cursor:pointer;transition:filter 0.15s ease;}',
+      '.rw-cm-btn-confirm:hover{filter:brightness(0.93);}',
+      '@media (max-width:520px){.rw-cm-row{grid-template-columns:1fr;gap:0.2rem;}.rw-cm-footer{flex-direction:column-reverse;}.rw-cm-btn-back,.rw-cm-btn-confirm{width:100%;text-align:center;}}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  function buildConfirmationRows(form) {
+    const fd = new FormData(form);
+    const data = {};
+    fd.forEach(function (val, key) {
+      data[key] = typeof val === 'string' ? val.trim() : val;
+    });
+
+    const rows = [];
+    function addRow(label, value) {
+      if (value === undefined || value === null) return;
+      const str = String(value).trim();
+      if (!str) return;
+      rows.push({ label: label, value: str });
+    }
+
+    if (form.id === 'tax-inquiry-form') {
+      const filingTypeLabel = data.selfEmployed === 'yes'
+        ? 'Self-Employed | 1099 (Starting at $250+)'
+        : 'Individual Taxes | W-2 (Starting at $100+)';
+      const taxYearMap = { prior: 'Prior Year / Multiple Years' };
+      const filingStatusMap = {
+        single: 'Single',
+        mfj: 'Married Filing Jointly',
+        mfs: 'Married Filing Separately',
+        hoh: 'Head of Household',
+        qss: 'Qualifying Surviving Spouse',
+        'not-sure': 'Not Sure'
+      };
+      const w2Map = { '0': '0', '1-6': '1–6 (Standard)', '7+': '7+' };
+      const yesNoMap = { yes: 'Yes', no: 'No', 'not-sure': 'Not sure' };
+
+      addRow('Filing Type', filingTypeLabel);
+      addRow('Full Name', data.fullName);
+      addRow('Email Address', data.email);
+      addRow('Phone Number', data.phone);
+      addRow('Tax Year', taxYearMap[data.taxYear] || data.taxYear);
+      addRow('Filing Status', filingStatusMap[data.filingStatus] || data.filingStatus);
+      addRow('W-2 Forms', w2Map[data.w2Count] || data.w2Count);
+      addRow('Self-Employed / 1099', data.selfEmployed === 'yes' ? 'Yes (Schedule C income)' : (yesNoMap[data.selfEmployed] || data.selfEmployed));
+      addRow('Other Tax Forms / Income', yesNoMap[data.otherIncome] || data.otherIncome);
+      addRow('Location', data.states || [data.manualCity || data.city, data.stateName, data.countryName].filter(Boolean).join(', '));
+      return rows;
+    }
+
+    if (form.id === 'firm-support-form') {
+      addRow('Firm / Practice Name', data.practiceName);
+      addRow('Full Name & Title', data.fullName);
+      addRow('Professional Email', data.email);
+      addRow('Direct Phone', data.phone);
+      addRow('Practice Type', data.firmType);
+      addRow('Primary Tax Software', data.software);
+      addRow('Estimated Volume / Hours', data.volume);
+      addRow('Back-Office Needs / Notes', data.message);
+      return rows;
+    }
+
+    // Contact & general inquiry forms
+    const subjectLabels = {
+      'tax-inquiry': 'Tax Preparation Inquiry',
+      bookkeeping: 'Bookkeeping',
+      'digital-services': 'Digital Services',
+      general: 'General Question'
+    };
+    addRow('Full Name', data.fullName || data.name);
+    addRow('Email Address', data.email);
+    addRow('Phone Number', data.phone);
+    if (data.subject) {
+      addRow('Topic / Subject', subjectLabels[data.subject] || data.subject);
+    } else if (data.service) {
+      addRow('Service', data.service);
+    }
+    addRow('Message', data.message);
+    return rows;
+  }
+
+  function showConfirmationModal(form, onConfirm) {
+    injectConfirmModalStyles();
+
+    const prev = document.getElementById('rw-confirm-modal');
+    if (prev) prev.remove();
+
+    const rows = buildConfirmationRows(form);
+    const prevOverflow = document.body.style.overflow;
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'rw-confirm-modal';
+    backdrop.className = 'rw-cm-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-labelledby', 'rw-cm-title');
+
+    const dialog = document.createElement('div');
+    dialog.className = 'rw-cm-dialog';
+
+    const header = document.createElement('div');
+    header.className = 'rw-cm-header';
+
+    const titleWrap = document.createElement('div');
+    const eyebrow = document.createElement('p');
+    eyebrow.className = 'rw-cm-eyebrow';
+    eyebrow.textContent = 'Review Your Details';
+
+    const title = document.createElement('h2');
+    title.id = 'rw-cm-title';
+    title.className = 'rw-cm-title';
+    title.textContent = 'Confirm Before Submitting';
+
+    const subtitle = document.createElement('p');
+    subtitle.className = 'rw-cm-subtitle';
+    subtitle.textContent = 'Please double-check your details below. If you need to fix anything, click Go Back & Edit.';
+
+    titleWrap.appendChild(eyebrow);
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(subtitle);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rw-cm-close';
+    closeBtn.setAttribute('aria-label', 'Close and edit form');
+    closeBtn.textContent = '×';
+
+    header.appendChild(titleWrap);
+    header.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'rw-cm-body';
+
+    const list = document.createElement('ul');
+    list.className = 'rw-cm-list';
+
+    rows.forEach(function (item) {
+      const li = document.createElement('li');
+      li.className = 'rw-cm-row';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'rw-cm-label';
+      lbl.textContent = item.label;
+
+      const val = document.createElement('span');
+      val.className = 'rw-cm-val';
+      val.textContent = item.value;
+
+      li.appendChild(lbl);
+      li.appendChild(val);
+      list.appendChild(li);
+    });
+
+    const note = document.createElement('p');
+    note.className = 'rw-cm-note';
+    note.textContent = 'Note: Once confirmed, your inquiry will be sent to our team and a confirmation email will be dispatched.';
+
+    body.appendChild(list);
+    body.appendChild(note);
+
+    const footer = document.createElement('div');
+    footer.className = 'rw-cm-footer';
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'rw-cm-btn-back';
+    backBtn.textContent = '← Go Back & Edit';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'rw-cm-btn-confirm';
+    confirmBtn.textContent = 'Confirm & Submit →';
+
+    footer.appendChild(backBtn);
+    footer.appendChild(confirmBtn);
+
+    dialog.appendChild(header);
+    dialog.appendChild(body);
+    dialog.appendChild(footer);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+    document.body.style.overflow = 'hidden';
+
+    requestAnimationFrame(function () {
+      backdrop.classList.add('is-visible');
+      backBtn.focus();
+    });
+
+    function closeModal(restoreFocus) {
+      document.removeEventListener('keydown', onKeyDown);
+      backdrop.classList.remove('is-visible');
+      document.body.style.overflow = prevOverflow;
+      setTimeout(function () {
+        backdrop.remove();
+      }, 180);
+      if (restoreFocus) {
+        const submitBtn = form.querySelector('[type="submit"]');
+        if (submitBtn) submitBtn.focus();
+      }
+    }
+
+    function onKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal(true);
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown);
+    closeBtn.addEventListener('click', function () { closeModal(true); });
+    backBtn.addEventListener('click', function () { closeModal(true); });
+    backdrop.addEventListener('click', function (e) {
+      if (e.target === backdrop) closeModal(true);
+    });
+    confirmBtn.addEventListener('click', function () {
+      closeModal(false);
+      onConfirm();
     });
   }
 
