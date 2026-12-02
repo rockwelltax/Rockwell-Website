@@ -186,6 +186,8 @@ async function runMigrations() {
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_irl_device_created ON inquiry_rate_limits (device_hash, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_irl_email_created ON inquiry_rate_limits (email_normalized, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_irl_device_type_created ON inquiry_rate_limits (device_hash, inquiry_type, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_irl_email_type_created ON inquiry_rate_limits (email_normalized, inquiry_type, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_irl_ip_created ON inquiry_rate_limits (ip_address, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_irl_fp_created ON inquiry_rate_limits (fp_hash, created_at DESC);
 

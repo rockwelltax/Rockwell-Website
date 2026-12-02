@@ -28,6 +28,31 @@ const ALLOWED_STATUS_UPDATES = new Set([
   'spam_archived'
 ]);
 
+const FORM_COOLDOWN_MINUTES = 30;
+const FORM_COOLDOWN_SECONDS = FORM_COOLDOWN_MINUTES * 60;
+
+const FORM_SCOPE_LABELS = {
+  w2_tax: 'Individual Tax Return (W-2)',
+  '1099_tax': 'Self-Employed / 1099 Tax Return',
+  firm_support: 'Tax Firm Support',
+  contact_tax_inquiry: 'Contact Form (Tax Preparation Inquiry)',
+  bookkeeping: 'Contact Form (Bookkeeping)',
+  digital_services: 'Contact Form (Digital Services)',
+  general_contact: 'Contact Form (General Inquiry)'
+};
+
+function resolveCooldownFormScope(clean) {
+  const details = clean?.details || {};
+  const isTaxQuestionnaire =
+    (clean.type === 'w2_tax' || clean.type === '1099_tax') &&
+    (details.taxYear !== undefined || details.states !== undefined || details.filingStatus !== undefined);
+
+  if (isTaxQuestionnaire) return clean.type;
+  if (clean.type === 'firm_support') return 'firm_support';
+  if (clean.type === 'w2_tax') return 'contact_tax_inquiry';
+  return clean.type;
+}
+
 function parseBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   if (typeof req.body === 'string') {
@@ -371,36 +396,45 @@ module.exports = async function handler(req, res) {
     // Step G: Atomic Concurrency-Safe Rate Limit Enforcement & Inquiry Creation
     const client = await db.getClient();
     let savedInquiry = null;
+    const formScope = resolveCooldownFormScope(clean);
+    const formLabel = FORM_SCOPE_LABELS[formScope] || 'this form';
+    const phoneDigits = clean.phone ? clean.phone.replace(/\D/g, '') : '';
 
     try {
       await client.query('BEGIN');
 
       // Acquire deterministic sorted PostgreSQL transactional advisory locks
-      const lockPairs = sortAdvisoryLockPairs([
+      const rawLocks = [
         deriveAdvisoryLockPair('device', deviceInfo.deviceHash),
         deriveAdvisoryLockPair('email', clean.emailNormalized),
         deriveAdvisoryLockPair('ip', ip)
-      ]);
+      ];
+      if (phoneDigits.length >= 7) {
+        rawLocks.push(deriveAdvisoryLockPair('phone', phoneDigits));
+      }
+      const lockPairs = sortAdvisoryLockPairs(rawLocks);
 
       for (const [classId, objId] of lockPairs) {
         await client.query('SELECT pg_advisory_xact_lock($1, $2)', [classId, objId]);
       }
 
-      // 1. Strict 3-Hour Cooldown per Device (device_hash)
-      //    Any device that has submitted an inquiry within the last 3 hours is blocked.
+      // 1. Per-Form 30-Minute Cooldown per Device (device_hash + inquiry_type)
+      //    Blocks duplicate submissions to the SAME form within 30 minutes; other forms remain available.
       const deviceStatsRes = await client.query(
         `SELECT
-           COUNT(*)::int AS count_3h,
+           COUNT(*)::int AS count_30m,
            COALESCE(EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::int, 0) AS elapsed_seconds
          FROM inquiry_rate_limits
-         WHERE device_hash = $1 AND created_at > NOW() - INTERVAL '3 hours'`,
-        [deviceInfo.deviceHash]
+         WHERE device_hash = $1
+           AND inquiry_type = $2
+           AND created_at > NOW() - INTERVAL '30 minutes'`,
+        [deviceInfo.deviceHash, formScope]
       );
 
-      const { count_3h: deviceCount3h = 0, elapsed_seconds: deviceElapsedSec = 0 } = deviceStatsRes.rows[0] || {};
+      const { count_30m: deviceCount30m = 0, elapsed_seconds: deviceElapsedSec = 0 } = deviceStatsRes.rows[0] || {};
 
-      if (deviceCount3h > 0) {
-        const remainingMinutes = Math.max(1, Math.ceil((10800 - deviceElapsedSec) / 60));
+      if (deviceCount30m > 0) {
+        const remainingMinutes = Math.max(1, Math.ceil((FORM_COOLDOWN_SECONDS - deviceElapsedSec) / 60));
         await logSecurityEvent({
           eventType: 'inquiry_rate_limited',
           severity: 'info',
@@ -408,34 +442,39 @@ module.exports = async function handler(req, res) {
           ipAddress: ip,
           deviceHash: deviceInfo.deviceHash,
           metadata: {
-            scope: 'device_3h_cooldown',
+            scope: 'device_30m_cooldown',
+            formScope,
             remainingMinutes
           },
           client
         });
         await client.query('COMMIT');
         return res.status(429).json({
-          error: `An inquiry was recently submitted from this device. To prevent spam, submissions are limited to once every 3 hours (please wait approximately ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'} before submitting another inquiry).`,
-          code: 'RATE_LIMIT_3H',
+          error: `An inquiry for ${formLabel} was recently submitted from this device. To prevent spam, submissions to the same form are limited to once every 30 minutes (please wait approximately ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'} before submitting this form again). You may still submit a different service form.`,
+          code: 'RATE_LIMIT_30M',
+          formScope,
+          remainingMinutes,
           followUpEmail: INQUIRY_NOTIFICATION_EMAIL
         });
       }
 
-      // 2. Strict 3-Hour Cooldown per Email Address (email_normalized)
-      //    Any email that has submitted an inquiry within the last 3 hours is blocked.
+      // 2. Per-Form 30-Minute Cooldown per Email Address (email_normalized + inquiry_type)
+      //    Blocks duplicate submissions to the SAME form within 30 minutes; other forms remain available.
       const emailStatsRes = await client.query(
         `SELECT
-           COUNT(*)::int AS count_3h,
+           COUNT(*)::int AS count_30m,
            COALESCE(EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::int, 0) AS elapsed_seconds
          FROM inquiry_rate_limits
-         WHERE email_normalized = $1 AND created_at > NOW() - INTERVAL '3 hours'`,
-        [clean.emailNormalized]
+         WHERE email_normalized = $1
+           AND inquiry_type = $2
+           AND created_at > NOW() - INTERVAL '30 minutes'`,
+        [clean.emailNormalized, formScope]
       );
 
-      const { count_3h: emailCount3h = 0, elapsed_seconds: emailElapsedSec = 0 } = emailStatsRes.rows[0] || {};
+      const { count_30m: emailCount30m = 0, elapsed_seconds: emailElapsedSec = 0 } = emailStatsRes.rows[0] || {};
 
-      if (emailCount3h > 0) {
-        const remainingMinutes = Math.max(1, Math.ceil((10800 - emailElapsedSec) / 60));
+      if (emailCount30m > 0) {
+        const remainingMinutes = Math.max(1, Math.ceil((FORM_COOLDOWN_SECONDS - emailElapsedSec) / 60));
         await logSecurityEvent({
           eventType: 'inquiry_rate_limited',
           severity: 'info',
@@ -443,51 +482,63 @@ module.exports = async function handler(req, res) {
           ipAddress: ip,
           deviceHash: deviceInfo.deviceHash,
           metadata: {
-            scope: 'email_3h_cooldown',
+            scope: 'email_30m_cooldown',
+            formScope,
             remainingMinutes
           },
           client
         });
         await client.query('COMMIT');
         return res.status(429).json({
-          error: `An inquiry from ${clean.emailNormalized} was recently received. To prevent spam and duplicate submissions, new inquiries are limited to once every 3 hours. If you have additional notes, please email us directly below.`,
-          code: 'RATE_LIMIT_3H',
+          error: `An inquiry from ${clean.emailNormalized} for ${formLabel} was recently received. To prevent spam and duplicate submissions, submissions to the same form are limited to once every 30 minutes (please wait approximately ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'}). You may still submit a different service form, or email us directly below.`,
+          code: 'RATE_LIMIT_30M',
+          formScope,
+          remainingMinutes,
           followUpEmail: INQUIRY_NOTIFICATION_EMAIL
         });
       }
 
-      // 3. Strict 3-Hour Cooldown per Phone Number (if phone provided)
-      if (clean.phone) {
-        const digitsOnly = clean.phone.replace(/\D/g, '');
-        if (digitsOnly.length >= 7) {
-          const phoneStatsRes = await client.query(
-            `SELECT COUNT(*)::int AS count_3h
-             FROM inquiries
-             WHERE regexp_replace(phone, '\\D', '', 'g') = $1
-               AND created_at > NOW() - INTERVAL '3 hours'`,
-            [digitsOnly]
-          );
-          if (phoneStatsRes.rows[0]?.count_3h > 0) {
-            await logSecurityEvent({
-              eventType: 'inquiry_rate_limited',
-              severity: 'info',
-              actorEmail: clean.emailNormalized,
-              ipAddress: ip,
-              deviceHash: deviceInfo.deviceHash,
-              metadata: { scope: 'phone_3h_cooldown' },
-              client
-            });
-            await client.query('COMMIT');
-            return res.status(429).json({
-              error: 'An inquiry with this phone number was recently received. To prevent spam, submissions are limited to once every 3 hours. If you have additional details, please email us directly below.',
-              code: 'RATE_LIMIT_3H',
-              followUpEmail: INQUIRY_NOTIFICATION_EMAIL
-            });
-          }
+      // 3. Per-Form 30-Minute Cooldown per Phone Number (if phone provided)
+      if (phoneDigits.length >= 7) {
+        const phoneStatsRes = await client.query(
+          `SELECT
+             COUNT(*)::int AS count_30m,
+             COALESCE(EXTRACT(EPOCH FROM (NOW() - MAX(irl.created_at)))::int, 0) AS elapsed_seconds
+           FROM inquiry_rate_limits irl
+           INNER JOIN inquiries i ON i.id = irl.inquiry_id
+           WHERE regexp_replace(COALESCE(i.phone, ''), '\\D', '', 'g') = $1
+             AND irl.inquiry_type = $2
+             AND irl.created_at > NOW() - INTERVAL '30 minutes'`,
+          [phoneDigits, formScope]
+        );
+        const { count_30m: phoneCount30m = 0, elapsed_seconds: phoneElapsedSec = 0 } = phoneStatsRes.rows[0] || {};
+        if (phoneCount30m > 0) {
+          const remainingMinutes = Math.max(1, Math.ceil((FORM_COOLDOWN_SECONDS - phoneElapsedSec) / 60));
+          await logSecurityEvent({
+            eventType: 'inquiry_rate_limited',
+            severity: 'info',
+            actorEmail: clean.emailNormalized,
+            ipAddress: ip,
+            deviceHash: deviceInfo.deviceHash,
+            metadata: {
+              scope: 'phone_30m_cooldown',
+              formScope,
+              remainingMinutes
+            },
+            client
+          });
+          await client.query('COMMIT');
+          return res.status(429).json({
+            error: `An inquiry with this phone number for ${formLabel} was recently received. To prevent spam, submissions to the same form are limited to once every 30 minutes (please wait approximately ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'}). You may still submit a different service form, or email us directly below.`,
+            code: 'RATE_LIMIT_30M',
+            formScope,
+            remainingMinutes,
+            followUpEmail: INQUIRY_NOTIFICATION_EMAIL
+          });
         }
       }
 
-      // 3. Adaptive Shared-IP Rate Limit (protects corporate & household Wi-Fi while stopping IP floods)
+      // 4. Adaptive Shared-IP Rate Limit (protects corporate & household Wi-Fi while stopping IP floods)
       const ipStatsRes = await client.query(
         `SELECT
            COUNT(*)::int AS count_24h,
@@ -500,9 +551,9 @@ module.exports = async function handler(req, res) {
 
       const { count_24h = 0, count_10m = 0, count_1m = 0 } = ipStatsRes.rows[0] || {};
       const isSuspiciousIp = recentIpRejections >= 3;
-      const maxIp24h = isSuspiciousIp ? 2 : 10;
-      const maxIp10m = isSuspiciousIp ? 1 : 5;
-      const maxIp1m = isSuspiciousIp ? 1 : 4;
+      const maxIp24h = isSuspiciousIp ? 2 : 15;
+      const maxIp10m = isSuspiciousIp ? 1 : 8;
+      const maxIp1m = isSuspiciousIp ? 1 : 5;
 
       if (count_24h >= maxIp24h || count_10m >= maxIp10m || count_1m >= maxIp1m) {
         await logSecurityEvent({
@@ -522,7 +573,7 @@ module.exports = async function handler(req, res) {
         });
       }
 
-      // 4. Insert Verified Inquiry + Rate Limit Entry + Audit Log Atomically
+      // 5. Insert Verified Inquiry + Rate Limit Entry + Audit Log Atomically
       const insertRes = await client.query(
         `INSERT INTO inquiries
           (type, name, email, phone, service_requested, details, ip_address, device_hash, risk_score)
@@ -553,7 +604,7 @@ module.exports = async function handler(req, res) {
           deviceInfo.deviceHash,
           fpHash,
           clean.emailNormalized,
-          clean.type
+          formScope
         ]
       );
 
@@ -567,6 +618,7 @@ module.exports = async function handler(req, res) {
         targetId: savedInquiry.id,
         metadata: {
           inquiryType: clean.type,
+          formScope,
           riskScore: evalResult.riskScore
         },
         client

@@ -68,6 +68,11 @@
     if (subjectSelect) {
       subjectSelect.addEventListener('change', function () {
         highlightActivePill(this.value);
+        const errBox = document.querySelector('#contact-form .form-submit-error');
+        if (errBox) {
+          errBox.hidden = true;
+          errBox.textContent = '';
+        }
       });
     }
 

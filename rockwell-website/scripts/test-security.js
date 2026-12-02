@@ -17,8 +17,18 @@ const { Client } = require('pg');
 const ROOT_DIR = path.resolve(__dirname, '..');
 dotenv.config({ path: path.join(ROOT_DIR, '.env') });
 
-// Force development mode so lib/db.js connects strictly to DEV_DATABASE_URL
+// Force development mode so lib/db.js & lib/ha/config.js connect strictly to DEV_DATABASE_URL
 process.env.NODE_ENV = 'development';
+if (process.env.DEV_DATABASE_URL) {
+  process.env.NEON_DATABASE_URL = process.env.DEV_DATABASE_URL;
+  process.env.DATABASE_URL = process.env.DEV_DATABASE_URL;
+  process.env.POSTGRES_URL = '';
+  process.env.POSTGRES_PRISMA_URL = '';
+  process.env.POSTGRES_URL_NON_POOLING = '';
+}
+process.env.SUPABASE_DATABASE_URL = '';
+process.env.DEV_SUPABASE_DATABASE_URL = '';
+process.env.COMING_SOON_BLOCK_INQUIRIES = 'true';
 // Disable live outbound Resend network calls during automated test suite while verifying email module logic
 process.env.RESEND_API_KEY = '';
 
@@ -241,12 +251,14 @@ async function runTests() {
 
     // 6. Test All 3 Forms (Contact, Tax Return, Firm Support) + Shared Public IP + Dotted Gmail
     let firstClientSession = null;
+    let taxClientSession = null;
     await step('6. Contact, Tax Return, and Firm Support forms succeed for 3 users sharing 1 corporate IP (including dotted Gmail)', async () => {
       const sharedOfficeIp = '203.0.113.88';
       const c1 = await initFreshFormClient(sharedOfficeIp);
       const c2 = await initFreshFormClient(sharedOfficeIp);
       const c3 = await initFreshFormClient(sharedOfficeIp);
       firstClientSession = c1;
+      taxClientSession = c2;
 
       await sleep(2600);
 
@@ -352,10 +364,10 @@ async function runTests() {
       }
     });
 
-    // 7. Test Strict 3-Hour Rate Limit Policy: Blocks Any Second Submission from Same Device, Email, or Phone (429)
-    await step('7. Strict 3-hour cooldown blocks second submission from same device or email (429)', async () => {
-      // 7a. Immediate second submission from the SAME device (c1) with a different email must return 429
-      const secondDeviceRes = await fetch(`${baseUrl}/api/inquiries`, {
+    // 7. Test Per-Form 30-Minute Cooldown Policy + US Default Location API
+    await step('7. Per-form 30-minute cooldown allows different forms immediately and blocks same-form duplicates (429)', async () => {
+      // 7a. Same device (c1, which submitted bookkeeping) submitting a DIFFERENT form (digital_services) must succeed (201)
+      const diffFormDeviceRes = await fetch(`${baseUrl}/api/inquiries`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -363,29 +375,51 @@ async function runTests() {
           'X-Forwarded-For': '198.51.100.200'
         },
         body: JSON.stringify({
-          name: 'Maria Second Attempt',
-          email: 'maria.second@example-test.com',
-          phone: '(555) 210-9900',
+          name: 'Maria Clara Santos',
+          email: 'm.a.r.i.a.santos@gmail.com',
+          phone: '(555) 210-8899',
           type: 'digital_services',
           service_requested: 'digital-services',
-          details: { message: 'Submitting from the same device within 3 hours.', subject: 'digital-services' },
+          details: { message: 'Also inquiring about website and SEO support.', subject: 'digital-services' },
           _ft: firstClientSession.formToken,
           turnstileToken: 'valid-dev-token'
         })
       });
-      assert.strictEqual(secondDeviceRes.status, 429, 'Same device within 3 hours must be blocked with 429');
-      const devLimitData = await secondDeviceRes.json();
-      assert.strictEqual(devLimitData.code, 'RATE_LIMIT_3H');
-      assert.strictEqual(devLimitData.followUpEmail, 'info@rockwelltaxdigital.com');
+      assert.strictEqual(diffFormDeviceRes.status, 201, 'Different form on same device/email/phone must succeed (201)');
 
-      // 7b. Second submission using the SAME email (david.miller@example-test.com) from a different device must return 429
-      const freshDev = await initFreshFormClient('198.51.100.201');
-      await sleep(2600);
-      const secondEmailRes = await fetch(`${baseUrl}/api/inquiries`, {
+      // 7b. Same device (c1) submitting the SAME form (bookkeeping) within 30 minutes must return 429
+      const sameFormDeviceRes = await fetch(`${baseUrl}/api/inquiries`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Cookie: freshDev.cookiePair,
+          Cookie: firstClientSession.cookiePair,
+          'X-Forwarded-For': '198.51.100.200'
+        },
+        body: JSON.stringify({
+          name: 'Maria Duplicate Bookkeeping',
+          email: 'maria.other@example-test.com',
+          phone: '(555) 210-9900',
+          type: 'bookkeeping',
+          service_requested: 'bookkeeping',
+          details: { message: 'Duplicate bookkeeping submission within 30 minutes.', subject: 'bookkeeping' },
+          _ft: firstClientSession.formToken,
+          turnstileToken: 'valid-dev-token'
+        })
+      });
+      assert.strictEqual(sameFormDeviceRes.status, 429, 'Same form on same device within 30 minutes must be blocked with 429');
+      const devLimitData = await sameFormDeviceRes.json();
+      assert.strictEqual(devLimitData.code, 'RATE_LIMIT_30M');
+      assert.strictEqual(devLimitData.formScope, 'bookkeeping');
+      assert(devLimitData.remainingMinutes >= 1 && devLimitData.remainingMinutes <= 30);
+      assert.strictEqual(devLimitData.followUpEmail, 'info@rockwelltaxdigital.com');
+
+      // 7c. Exact client scenario: same user (c2 / david.miller / (310) 555-0144) who submitted 1099_tax
+      //     submits Individual W-2 (w2_tax) with US default country -> must succeed (201)
+      const w2After1099Res = await fetch(`${baseUrl}/api/inquiries`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: taxClientSession.cookiePair,
           'X-Forwarded-For': '198.51.100.201'
         },
         body: JSON.stringify({
@@ -397,21 +431,132 @@ async function runTests() {
           details: {
             fullName: 'David Miller',
             email: 'DAVID.MILLER@example-test.com',
+            phone: '(310) 555-0144',
             taxYear: '2026',
-            filingStatus: 'qss',
+            filingStatus: 'single',
             w2Count: '1-6',
             selfEmployed: 'no',
             otherIncome: 'no',
-            states: 'California'
+            countryCode: 'US',
+            countryName: 'United States',
+            stateCode: 'CA',
+            stateName: 'California',
+            city: 'Los Angeles',
+            states: 'Los Angeles, California, United States'
           },
-          _ft: freshDev.formToken,
+          _ft: taxClientSession.formToken,
           turnstileToken: 'valid-dev-token'
         })
       });
-      assert.strictEqual(secondEmailRes.status, 429, 'Same email within 3 hours must be blocked with 429');
-      const emailLimitData = await secondEmailRes.json();
-      assert.strictEqual(emailLimitData.code, 'RATE_LIMIT_3H');
-      assert.strictEqual(emailLimitData.followUpEmail, 'info@rockwelltaxdigital.com');
+      assert.strictEqual(w2After1099Res.status, 201, 'Individual W-2 right after Self-Employed 1099 must succeed (201)');
+
+      // 7d. Same form (1099_tax) using SAME email from a fresh device within 30 minutes must return 429
+      const freshDevEmail = await initFreshFormClient('198.51.100.202');
+      const freshDevPhone = await initFreshFormClient('198.51.100.203');
+      await sleep(2600);
+
+      const sameFormEmailRes = await fetch(`${baseUrl}/api/inquiries`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: freshDevEmail.cookiePair,
+          'X-Forwarded-For': '198.51.100.202'
+        },
+        body: JSON.stringify({
+          name: 'David Miller',
+          email: 'DAVID.MILLER@example-test.com',
+          phone: '(310) 555-0999',
+          type: '1099_tax',
+          service_requested: 'Self-Employed / 1099 Tax Return',
+          details: {
+            fullName: 'David Miller',
+            email: 'DAVID.MILLER@example-test.com',
+            taxYear: '2026',
+            filingStatus: 'single',
+            w2Count: '1-6',
+            selfEmployed: 'yes',
+            otherIncome: 'no',
+            countryCode: 'US',
+            states: 'California, United States'
+          },
+          _ft: freshDevEmail.formToken,
+          turnstileToken: 'valid-dev-token'
+        })
+      });
+      assert.strictEqual(sameFormEmailRes.status, 429, 'Same form + same email within 30 minutes must be blocked with 429');
+      const emailLimitData = await sameFormEmailRes.json();
+      assert.strictEqual(emailLimitData.code, 'RATE_LIMIT_30M');
+      assert.strictEqual(emailLimitData.formScope, '1099_tax');
+
+      // 7e. Same form (1099_tax) using SAME phone from a fresh device + different email within 30 minutes must return 429
+      const sameFormPhoneRes = await fetch(`${baseUrl}/api/inquiries`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: freshDevPhone.cookiePair,
+          'X-Forwarded-For': '198.51.100.203'
+        },
+        body: JSON.stringify({
+          name: 'David Alt Email',
+          email: 'david.alt@example-test.com',
+          phone: '310-555-0144',
+          type: '1099_tax',
+          service_requested: 'Self-Employed / 1099 Tax Return',
+          details: {
+            fullName: 'David Alt Email',
+            email: 'david.alt@example-test.com',
+            taxYear: '2026',
+            filingStatus: 'single',
+            w2Count: '1-6',
+            selfEmployed: 'yes',
+            otherIncome: 'no',
+            countryCode: 'US',
+            states: 'California, United States'
+          },
+          _ft: freshDevPhone.formToken,
+          turnstileToken: 'valid-dev-token'
+        })
+      });
+      assert.strictEqual(sameFormPhoneRes.status, 429, 'Same form + same phone within 30 minutes must be blocked with 429');
+      const phoneLimitData = await sameFormPhoneRes.json();
+      assert.strictEqual(phoneLimitData.code, 'RATE_LIMIT_30M');
+      assert.strictEqual(phoneLimitData.formScope, '1099_tax');
+
+      // 7f. Contact form tax-inquiry (contact_tax_inquiry) remains independent from Tax Questionnaire w2_tax
+      const contactTaxRes = await fetch(`${baseUrl}/api/inquiries`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: taxClientSession.cookiePair,
+          'X-Forwarded-For': '198.51.100.201'
+        },
+        body: JSON.stringify({
+          name: 'David Miller',
+          email: 'david.miller@example-test.com',
+          phone: '(310) 555-0144',
+          type: 'w2_tax',
+          service_requested: 'tax-inquiry',
+          details: {
+            subject: 'tax-inquiry',
+            message: 'General question via Contact page after submitting W-2 questionnaire.'
+          },
+          _ft: taxClientSession.formToken,
+          turnstileToken: 'valid-dev-token'
+        })
+      });
+      assert.strictEqual(contactTaxRes.status, 201, 'Contact tax-inquiry must remain independent from W-2 questionnaire');
+
+      // 7g. Locations API keeps US as primary priority country while retaining all international countries
+      const locCountriesRes = await fetch(`${baseUrl}/api/locations?type=countries`);
+      assert.strictEqual(locCountriesRes.status, 200);
+      const locCountries = await locCountriesRes.json();
+      assert.strictEqual(locCountries.priority[0].code, 'US');
+      assert(locCountries.all.length >= 200, 'All international countries must remain available');
+
+      const locUsStatesRes = await fetch(`${baseUrl}/api/locations?type=states&country=US`);
+      assert.strictEqual(locUsStatesRes.status, 200);
+      const locUsStates = await locUsStatesRes.json();
+      assert(locUsStates.states.length >= 50, 'US states must load immediately for default US country');
     });
 
     // 8. Concurrent Race-Condition Test (PostgreSQL Advisory Locks)
@@ -698,7 +843,11 @@ async function runTests() {
     await ownerClient.query(`DELETE FROM admin_users WHERE email = 'security-suite-admin@rockwelltaxdigital.com'`).catch(() => {});
     await ownerClient.query(`DELETE FROM inquiries WHERE email LIKE '%@example-test.com' OR email = 'm.a.r.i.a.santos@gmail.com' OR email = 'mariasantos@gmail.com' OR email = 'rchen@silvacpa-test.com'`).catch(() => {});
     await ownerClient.end();
-    await db.pool.end();
+    if (typeof db.close === 'function') {
+      await db.close();
+    } else if (db.pool) {
+      await db.pool.end();
+    }
     server.close();
   }
 }

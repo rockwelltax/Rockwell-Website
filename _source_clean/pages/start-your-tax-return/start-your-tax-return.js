@@ -39,6 +39,13 @@
           w2Radio.checked = true;
         }
       }
+
+      // Clear any per-form cooldown/error banner when switching between W-2 and 1099
+      const errBox = document.querySelector('#tax-inquiry-form .form-submit-error');
+      if (errBox) {
+        errBox.hidden = true;
+        errBox.textContent = '';
+      }
     }
 
     btnW2.addEventListener('click', () => setPath('w2'));
@@ -294,7 +301,7 @@
     }
 
     async function loadCountries() {
-      countrySelect.innerHTML = '<option value="">Loading countries…</option>';
+      const priorSelected = countrySelect.value || 'US';
       try {
         const res = await fetch('/api/locations?type=countries');
         const data = res.ok ? await res.json() : { priority: [], all: [] };
@@ -308,6 +315,7 @@
             const opt = document.createElement('option');
             opt.value = c.code;
             opt.textContent = c.name;
+            if (c.code === priorSelected) opt.selected = true;
             priGroup.appendChild(opt);
           });
           countrySelect.appendChild(priGroup);
@@ -322,14 +330,22 @@
             const opt = document.createElement('option');
             opt.value = c.code;
             opt.textContent = c.name;
+            if (c.code === priorSelected) opt.selected = true;
             allGroup.appendChild(opt);
           });
           countrySelect.appendChild(allGroup);
         }
+
+        if (!countrySelect.value) {
+          countrySelect.value = 'US';
+        }
       } catch (_) {
         countrySelect.innerHTML =
-          '<option value="">Select country…</option><option value="US">United States</option><option value="PH">Philippines</option>';
+          '<option value="">Select country…</option><option value="US" selected>United States</option><option value="PH">Philippines</option>';
+        countrySelect.value = priorSelected || 'US';
       }
+
+      await loadStates(countrySelect.value || 'US');
     }
 
     countrySelect.addEventListener('change', function () {

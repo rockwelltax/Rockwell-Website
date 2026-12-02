@@ -894,6 +894,12 @@
       });
     });
 
+    form.querySelectorAll('input[name="selfEmployed"], select[name="subject"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        clearSubmitError(form);
+      });
+    });
+
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       let valid = true;
@@ -929,7 +935,7 @@
     });
   }
 
-  /* ── Error & 3-Hour Legitimate Follow-Up Card ── */
+  /* ── Error & 30-Minute Per-Form Legitimate Follow-Up Card ── */
   function getOrCreateErrorBox(form) {
     let errBox = form.querySelector('.form-submit-error');
     if (!errBox) {
@@ -1160,7 +1166,7 @@
           if (resData.followUpEmail) followUpEmailAddress = resData.followUpEmail;
           showRateLimitFollowUpCard(
             form,
-            resData.error || 'Only one inquiry submission is permitted every 3 hours.',
+            resData.error || 'Only one submission per form is permitted every 30 minutes. You may still submit a different service form.',
             payload
           );
           return;
